@@ -398,6 +398,7 @@ md.renderer.rules.tr_open = (tokens, i, opts, env, self) => {
 
 const $ = (sel) => document.querySelector(sel);
 const api = window.api;
+const BATCH_MODE = new URLSearchParams(location.search).has('batch');
 const contentEl = $('#content');
 const scrollEl = $('#scroll');
 const welcomeEl = $('#welcome');
@@ -418,7 +419,16 @@ const state = {
   headings: [], mermaidBlocks: [],
   focusMode: false, typewriterMode: false, focusBlk: null, twBlk: null,
   typography: { size: 17, lineHeight: 1.8, paraSpace: 1 },
+  favorites: [],
+  exportPresets: {
+    pdf: { pageSize: 'A4', margin: 0.7, theme: 'light' },
+    image: { format: 'png', width: 0, quality: 0.92 },
+    html: { imageStrategy: 'embed' },
+  },
 };
+
+const navHistory = [];
+let navIndex = -1;
 
 let mermaidSeq = 0;
 let searchOpen = false;
@@ -863,6 +873,8 @@ function applyTypewriter(on, persist) {
 let updateModal = null;
 let historyModal = null;
 let integrationModal = null;
+let exportModal = null;
+let batchExporting = false;
 function syncInert() {
   $('#app').inert = !!document.querySelector('.link-modal:not([hidden])');
 }
@@ -870,6 +882,7 @@ function topModalCard() {
   if (updateModal) return updateModal.querySelector('.link-card');
   if (historyModal) return historyModal.querySelector('.link-card');
   if (integrationModal) return integrationModal.querySelector('.link-card');
+  if (exportModal) return exportModal.querySelector('.link-card');
   if (colorPanel) return colorPanel.querySelector('.link-card');
   if (linkModal) return linkModal.querySelector('.link-card');
   const typo = $('#typo-modal');
@@ -880,6 +893,7 @@ function closeTopModal() {
   if (updateModal) { closeUpdateModal(); return true; }
   if (historyModal) { closeHistoryModal(); return true; }
   if (integrationModal) { closeIntegrationModal(); return true; }
+  if (exportModal) { closeExportSettings(); return true; }
   if (colorPanel) { closeColorPanel(); return true; }
   if (linkModal) { (linkModal._cancel || closeLinkModal)(); return true; }
   const typo = $('#typo-modal');
@@ -946,6 +960,75 @@ async function openIntegrationSettings() {
   syncInert();
   p1.focus();
 }
+function openExportSettings() {
+  if (!state.path) { toast(t('openFirst')); return; }
+  closeExportSettings();
+  exportModal = $('#export-modal');
+  const pdf = state.exportPresets.pdf;
+  const image = state.exportPresets.image;
+  const html = state.exportPresets.html;
+  $('#export-pdf-size').value = pdf.pageSize === 'Letter' ? 'Letter' : 'A4';
+  $('#export-pdf-margin').value = String(pdf.margin);
+  $('#export-pdf-theme').value = pdf.theme === 'current' ? 'current' : 'light';
+  $('#export-image-format').value = image.format === 'jpeg' ? 'jpeg' : 'png';
+  $('#export-image-width').value = String(image.width || 0);
+  $('#export-image-quality').value = String(image.quality || 0.92);
+  $('#export-html-strategy').value = ['embed', 'relative', 'copy'].includes(html.imageStrategy) ? html.imageStrategy : 'embed';
+  exportModal.hidden = false;
+  $('#batch-progress').hidden = true;
+  syncInert();
+  $('#export-pdf-size').focus();
+}
+
+function closeExportSettings() {
+  if (exportModal) exportModal.hidden = true;
+  exportModal = null;
+  syncInert();
+}
+
+async function saveExportSettings() {
+  const presets = {
+    pdf: {
+      pageSize: $('#export-pdf-size').value === 'Letter' ? 'Letter' : 'A4',
+      margin: Math.max(0, Math.min(2, Number($('#export-pdf-margin').value) || 0)),
+      theme: $('#export-pdf-theme').value === 'current' ? 'current' : 'light',
+    },
+    image: {
+      format: $('#export-image-format').value === 'jpeg' ? 'jpeg' : 'png',
+      width: Math.max(0, Math.min(4096, Number($('#export-image-width').value) || 0)),
+      quality: Math.max(0.1, Math.min(1, Number($('#export-image-quality').value) || 0.92)),
+    },
+    html: { imageStrategy: $('#export-html-strategy').value },
+  };
+  await api.setConfig({ exportPresets: presets });
+  state.exportPresets = presets;
+  closeExportSettings();
+  toast(t('settingsSaved'));
+}
+
+async function startBatchExport() {
+  if (!state.path) { toast(t('openFirst')); return; }
+  if (batchExporting) return;
+  batchExporting = true;
+  const button = $('#batch-export-start');
+  const progress = $('#batch-progress');
+  button.disabled = true;
+  progress.hidden = false;
+  progress.textContent = t('batchPreparing');
+  try {
+    const format = $('#batch-export-format').value === 'html' ? 'html' : 'pdf';
+    const result = await api.batchExport(state.dir, format);
+    if (result?.canceled) progress.textContent = t('batchCanceled');
+    else if (result?.error) progress.textContent = t('batchFailedPrefix') + tUiText(result.error);
+    else progress.textContent = tf('batchComplete', { count: result?.files?.length || 0, failed: result?.failed?.length || 0 });
+  } catch (err) {
+    progress.textContent = t('batchFailedPrefix') + (err?.message || String(err));
+  } finally {
+    batchExporting = false;
+    button.disabled = false;
+  }
+}
+
 async function openHistoryDialog() {
   if (!state.path) { toast(t('openFirst')); return; }
   closeHistoryModal();
@@ -1108,6 +1191,7 @@ let treeSeq = 0;
 let articleSeq = 0;
 let globalSearchSeq = 0;
 let globalSearchTimer = null;
+let activeGlobalSearchId = 0;
 
 function setSidebarTab(tab, persist = true) {
   sidebarTab = tab;
@@ -1116,6 +1200,7 @@ function setSidebarTab(tab, persist = true) {
   $('#tab-articles').classList.toggle('active', tab === 'articles');
   $('#tab-search').classList.toggle('active', tab === 'search');
   tocEl.hidden = tab !== 'toc';
+  $('#favorite-panel').hidden = tab !== 'files';
   fileTreeEl.hidden = tab !== 'files';
   articleListEl.hidden = tab !== 'articles';
   globalSearchPanel.hidden = tab !== 'search';
@@ -1283,45 +1368,74 @@ function globalSearchHint(text) {
 }
 
 async function runGlobalSearch() {
+  if (activeGlobalSearchId) api.cancelSearch(activeGlobalSearchId);
   const query = globalSearchInput.value.trim();
   const seq = ++globalSearchSeq;
   globalSearchResults.innerHTML = '';
-  if (query.length < 2) { globalSearchHint('输入至少 2 个字符'); return; }
-  if (!state.dir) { globalSearchHint('请先打开一个 Markdown 文件'); return; }
+  if (query.length < 2) { globalSearchHint(t('searchHint')); return; }
+  if (!state.path) { globalSearchHint(t('openFirst')); return; }
+  const scope = $('#global-search-scope').value === 'document' ? 'document' : 'folder';
   const loading = document.createElement('div');
   loading.className = 'tree-hint';
-  loading.textContent = '搜索中…';
+  loading.textContent = t('searching');
   globalSearchResults.append(loading);
+  const id = ++activeGlobalSearchId;
   try {
-    const items = await api.searchFiles(state.dir, query);
+    const items = await api.searchFiles(state.dir, query, { scope, file: state.path, id });
     if (seq !== globalSearchSeq) return;
     loading.remove();
-    if (!items.length) { globalSearchHint('无匹配结果'); return; }
+    if (!items.length) { globalSearchHint(t('noResults')); return; }
+    const groups = new Map();
     for (const item of items) {
-      const row = document.createElement('button');
-      row.className = 'search-result';
-      row.dataset.path = item.path;
-      const head = document.createElement('span');
-      head.className = 'search-result-head';
-      head.textContent = `${item.name}:${item.line}`;
-      const preview = document.createElement('span');
-      preview.className = 'search-result-preview';
-      preview.textContent = item.preview;
-      row.append(head, preview);
-      row.addEventListener('click', () => api.openPath(item.path));
-      globalSearchResults.append(row);
+      if (!groups.has(item.path)) groups.set(item.path, []);
+      groups.get(item.path).push(item);
+    }
+    for (const [file, matches] of groups) {
+      const group = document.createElement('div');
+      group.className = 'search-group';
+      const title = document.createElement('div');
+      title.className = 'search-group-title';
+      title.textContent = matches[0].name;
+      title.title = file;
+      group.append(title);
+      for (const item of matches) {
+        const row = document.createElement('button');
+        row.className = 'search-result';
+        row.dataset.path = item.path;
+        row.dataset.line = String(item.line || 0);
+        row.dataset.kind = item.kind || 'content';
+        const head = document.createElement('span');
+        head.className = 'search-result-head';
+        head.textContent = item.kind === 'filename' ? item.name : `${item.name}:${item.line}`;
+        const preview = document.createElement('span');
+        preview.className = 'search-result-preview';
+        preview.textContent = item.kind === 'filename' ? t('filenameMatch') : item.preview;
+        row.append(head, preview);
+        row.addEventListener('click', () => {
+          if (item.path === state.path) {
+            if (item.line) jumpToLine(item.line);
+          } else {
+            openDocument(item.path, { line: item.line });
+          }
+        });
+        group.append(row);
+      }
+      globalSearchResults.append(group);
     }
   } catch {
+    if (seq !== globalSearchSeq) return;
     loading.remove();
-    globalSearchHint('搜索失败，请重试');
+    globalSearchHint(t('searchFailed'));
   }
 }
 
 function bindGlobalSearch() {
   globalSearchInput.addEventListener('input', () => {
+    if (activeGlobalSearchId) api.cancelSearch(activeGlobalSearchId);
     clearTimeout(globalSearchTimer);
     globalSearchTimer = setTimeout(runGlobalSearch, 250);
   });
+  $('#global-search-scope').addEventListener('change', runGlobalSearch);
   globalSearchInput.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { globalSearchInput.value = ''; runGlobalSearch(); }
   });
@@ -2884,8 +2998,149 @@ function bindBlockHover() {
   contentEl.addEventListener('mouseleave', clearHover);
 }
 
+function placeCaret(el, atEnd = true) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(!atEnd);
+  const sel = document.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function notifyContentInput(inputType, data) {
+  contentEl.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data }));
+}
+
+function onReadBeforeInput(e) {
+  if (state.edit || state.editing || e.inputType !== 'insertText' || !e.data || e.ctrlKey || e.metaKey || e.altKey) return;
+  const sel = document.getSelection();
+  if (!sel.rangeCount) return;
+  const range = sel.getRangeAt(0);
+  if (!contentEl.contains(range.commonAncestorContainer)) return;
+
+  if (e.data === ' ' && range.collapsed) {
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const block = startEl?.closest('p[data-blk]');
+    const text = block?.textContent || '';
+    const heading = /^(#{1,6})$/.exec(text);
+    const list = /^([-+*]|\d+[.)]|>)$/.exec(text);
+    if (block && (heading || list || text === '>')) {
+      e.preventDefault();
+      let target;
+      let replacement;
+      if (heading) {
+        replacement = document.createElement('h' + heading[1].length);
+        target = replacement;
+      } else if (list) {
+        replacement = list[1] === '>' ? document.createElement('blockquote') : document.createElement(/^\d/.test(list[1]) ? 'ol' : 'ul');
+        target = document.createElement('li');
+        if (list[1] === '>') {
+          target = document.createElement('p');
+          replacement.append(target);
+        } else {
+          replacement.append(target);
+        }
+      }
+      replacement.dataset.blk = block.dataset.blk;
+      replacement.dataset.src = block.dataset.src;
+      block.replaceWith(replacement);
+      placeCaret(target, false);
+      notifyContentInput(e.inputType, e.data);
+      return;
+    }
+  }
+
+  const tags = { '*': 'strong', '_': 'em', '~': 'del', '`': 'code' };
+  const tag = tags[e.data];
+  if (tag && !range.collapsed) {
+    e.preventDefault();
+    const el = document.createElement(tag);
+    try { range.surroundContents(el); }
+    catch { el.append(range.extractContents()); range.insertNode(el); }
+    notifyContentInput(e.inputType, e.data);
+    return;
+  }
+
+  const pairs = { '[': '[]', '(': '()', '{': '{}' };
+  const pair = pairs[e.data];
+  if (pair && range.collapsed) {
+    e.preventDefault();
+    const text = document.createTextNode(pair);
+    range.insertNode(text);
+    range.setStart(text, 1);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    notifyContentInput(e.inputType, e.data);
+  }
+}
+
+function readSmartKey(e) {
+  if (state.edit || state.editing || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const sel = document.getSelection();
+  if (!sel.rangeCount) return false;
+  const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+  const li = node?.closest('li');
+  if (!li || !contentEl.contains(li)) return false;
+
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    if (!li.textContent.trim() && !li.querySelector('ul, ol')) {
+      const list = li.parentElement;
+      const replacement = document.createElement('p');
+      replacement.dataset.blk = list.dataset.blk;
+      replacement.dataset.src = list.dataset.src;
+      list.replaceWith(replacement);
+      placeCaret(replacement, false);
+    } else {
+      const next = document.createElement('li');
+      const checkbox = li.querySelector('input.task-list-item-checkbox');
+      if (checkbox) {
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.className = checkbox.className;
+        box.disabled = false;
+        next.append(box);
+      }
+      li.after(next);
+      placeCaret(next, false);
+    }
+    notifyContentInput('insertLineBreak');
+    return true;
+  }
+
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const list = li.parentElement;
+    if (e.shiftKey) {
+      const outer = list.parentElement?.closest('li');
+      if (outer) {
+        list.after(li);
+      } else if (li.firstChild?.nodeType === 3) {
+        li.firstChild.textContent = li.firstChild.textContent.replace(/^( {1,2}|\t)/, '');
+      }
+    } else {
+      const previous = li.previousElementSibling;
+      if (previous?.tagName === 'LI') {
+        let nested = [...previous.children].find((el) => el.tagName === 'UL' || el.tagName === 'OL');
+        if (!nested) {
+          nested = document.createElement(list.tagName === 'OL' ? 'ol' : 'ul');
+          previous.append(nested);
+        }
+        nested.append(li);
+      } else if (li.firstChild?.nodeType === 3) {
+        li.firstChild.textContent = '  ' + li.firstChild.textContent;
+      }
+    }
+    notifyContentInput('insertText', '  ');
+    return true;
+  }
+  return false;
+}
+
 function bindContent() {
   contentEl.addEventListener('click', onContentClick);
+  contentEl.addEventListener('beforeinput', onReadBeforeInput);
   contentEl.addEventListener('paste', onPaste);
   contentEl.addEventListener('input', onContentInput);
   contentEl.addEventListener('input', () => { nativeUndoOk = true; });
@@ -2905,6 +3160,7 @@ function bindContent() {
       else if (e.key === 'Escape') { e.preventDefault(); cancelEditing(); }
       return;
     }
+    if (!state.edit && readSmartKey(e)) return;
     if (!state.edit && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       state.renderChain.then(() => {
@@ -2980,6 +3236,98 @@ function bindDragDrop() {
     }
     api.openPath(p);
   });
+}
+
+/* ---------- 文档导航 / 收藏 ---------- */
+
+function openDocument(p, options = {}) {
+  if (p) api.openPath(p, options);
+}
+
+function updateNavButtons() {
+  const back = $('#btn-nav-back');
+  const forward = $('#btn-nav-forward');
+  back.disabled = navIndex <= 0;
+  forward.disabled = navIndex < 0 || navIndex >= navHistory.length - 1;
+}
+
+function navigateHistory(delta) {
+  const next = navIndex + delta;
+  if (next < 0 || next >= navHistory.length) return;
+  navIndex = next;
+  updateNavButtons();
+  openDocument(navHistory[navIndex], { history: delta < 0 ? 'back' : 'forward' });
+}
+
+function recordNavigation(p) {
+  if (navHistory[navIndex] === p) return;
+  navHistory.splice(navIndex + 1);
+  navHistory.push(p);
+  if (navHistory.length > 50) navHistory.shift();
+  navIndex = navHistory.length - 1;
+  updateNavButtons();
+}
+
+function renderFavorites() {
+  const list = $('#favorite-list');
+  list.innerHTML = '';
+  if (!state.favorites.length) {
+    const hint = document.createElement('div');
+    hint.className = 'tree-hint';
+    hint.textContent = t('noFavorites');
+    list.append(hint);
+    return;
+  }
+  for (const p of state.favorites) {
+    const row = document.createElement('button');
+    row.className = 'favorite-row';
+    row.title = p;
+    row.classList.toggle('active', p === state.path);
+    const name = document.createElement('span');
+    name.className = 'tree-name';
+    name.textContent = api.basename(p);
+    const dir = document.createElement('span');
+    dir.className = 'favorite-dir';
+    dir.textContent = api.dirname(p);
+    row.append(name, dir);
+    row.addEventListener('click', () => openDocument(p));
+    list.append(row);
+  }
+}
+
+async function toggleFavorite() {
+  if (!state.path) { toast(t('openFirst')); return; }
+  const favorites = state.favorites.includes(state.path)
+    ? state.favorites.filter((p) => p !== state.path)
+    : [...state.favorites, state.path];
+  await api.setConfig({ favorites });
+  state.favorites = favorites;
+  renderFavorites();
+  updateFavoriteButton();
+}
+
+function updateFavoriteButton() {
+  const active = state.favorites.includes(state.path);
+  $('#btn-favorite').classList.toggle('active', active);
+  $('#btn-favorite').setAttribute('aria-pressed', String(active));
+}
+
+function jumpToLine(line) {
+  const target = Number(line);
+  if (!target) return;
+  contentEl.querySelectorAll('.search-jump').forEach((el) => el.classList.remove('search-jump'));
+  if (state.edit) {
+    const lines = state.raw.split('\n');
+    const pos = lines.slice(0, target - 1).reduce((sum, text) => sum + text.length + 1, 0);
+    editor.focus();
+    editor.setSelectionRange(pos, pos);
+    editor.scrollTop = Math.max(0, (target - 1) * 20 - editor.clientHeight / 2);
+    return;
+  }
+  const block = state.blocks.find((b) => target > b.start && target <= b.end);
+  if (!block) return;
+  block.el.classList.add('search-jump');
+  block.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 /* ---------- 欢迎页 / 最近文件 ---------- */
@@ -3073,16 +3421,79 @@ async function flushEditRender() {
   await renderMarkdown(state.raw, { preserve: true });
 }
 
+const SOURCE_PAIRS = { '*': '**', '_': '__', '~': '~~', '`': '``', '[': '[]', '(': '()', '{': '{}' };
+
+function sourceSmartKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  const editor = e.currentTarget;
+  const value = editor.value;
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    pushUndo();
+    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+    const lineEnd = value.indexOf('\n', end);
+    const stop = lineEnd < 0 ? value.length : lineEnd;
+    const lines = value.slice(lineStart, stop).split('\n');
+    const transformed = lines.map((line) => e.shiftKey ? line.replace(/^( {1,2}|\t)/, '') : '  ' + line);
+    const text = transformed.join('\n');
+    editor.setRangeText(text, lineStart, stop, 'end');
+    const firstRemoved = lines[0].length - transformed[0].length;
+    const totalRemoved = value.slice(lineStart, stop).length - text.length;
+    const nextStart = e.shiftKey ? Math.max(lineStart, start - firstRemoved) : start + 2;
+    const nextEnd = e.shiftKey ? Math.max(nextStart, end - totalRemoved) : end + 2 * lines.length;
+    editor.setSelectionRange(nextStart, nextEnd);
+    onEditorInput();
+    return true;
+  }
+
+  if (e.key === 'Enter' && !e.shiftKey) {
+    const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+    const line = value.slice(lineStart, start);
+    const match = /^(\s*)([-+*]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(line);
+    if (!match) return false;
+    e.preventDefault();
+    pushUndo();
+    const indent = match[1];
+    const marker = match[2];
+    const task = match[3] !== undefined;
+    const content = match[4];
+    if (!content.trim()) {
+      editor.setRangeText(indent, lineStart, start, 'end');
+      onEditorInput();
+      return true;
+    }
+    const nextMarker = /^\d/.test(marker) ? marker.replace(/\d+/, (n) => String(Number(n) + 1)) : marker;
+    const prefix = indent + nextMarker + ' ' + (task ? '[ ] ' : '');
+    editor.setRangeText('\n' + prefix, start, end, 'end');
+    onEditorInput();
+    return true;
+  }
+
+  const pair = SOURCE_PAIRS[e.key];
+  if (!pair) return false;
+  if (start === end && value[start] === pair[1]) return false;
+  e.preventDefault();
+  pushUndo();
+  if (start !== end) {
+    editor.setRangeText(pair[0] + value.slice(start, end) + pair[1], start, end, 'end');
+  } else {
+    editor.setRangeText(pair, start, end, 'end');
+    editor.setSelectionRange(start + 1, start + 1);
+  }
+  onEditorInput();
+  return true;
+}
+
 function bindEditor() {
   editor.addEventListener('input', onEditorInput);
   editor.addEventListener('input', () => { nativeUndoOk = true; });
   editor.addEventListener('paste', onPaste);
   editor.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      editor.setRangeText('  ', editor.selectionStart, editor.selectionEnd, 'end');
-      onEditorInput();
-    } else if (e.key === 'Escape') {
+    if (sourceSmartKey(e)) return;
+    if (e.key === 'Escape') {
       editor.blur();
     }
   });
@@ -3541,12 +3952,14 @@ async function exportPdf() {
   if (exporting) return;
   if (!state.path) { toast('请先打开一个 Markdown 文件'); return; }
   exporting = true;
+  const preset = state.exportPresets.pdf;
   toast('正在生成 PDF…');
   commitEditing();
   await flushEditRender();
-  document.body.classList.add('print-mode');
+  document.body.classList.toggle('print-mode', preset.theme !== 'current');
+  document.body.classList.toggle('print-current', preset.theme === 'current');
   try {
-    await rerenderMermaidForTheme('default');
+    await rerenderMermaidForTheme(preset.theme === 'current' ? undefined : 'default');
     await document.fonts.ready;
     await Promise.all([...contentEl.querySelectorAll('img')].map((img) =>
       img.complete ? Promise.resolve() : new Promise((res) => {
@@ -3554,13 +3967,13 @@ async function exportPdf() {
         img.addEventListener('error', res, { once: true });
       })
     ));
-    const res = await api.exportPdf();
+    const res = await api.exportPdf(preset);
     if (res && res.saved) toast(tf('exported', { name: api.basename(res.path) }));
   } catch (err) {
     console.error(err);
     toast('PDF 导出失败');
   } finally {
-    document.body.classList.remove('print-mode');
+    document.body.classList.remove('print-mode', 'print-current');
     await rerenderMermaidForTheme();
     exporting = false;
   }
@@ -3576,8 +3989,8 @@ async function exportImage() {
   commitEditing();
   await flushEditRender();
   document.body.classList.add('capture-mode');
+  void document.body.offsetHeight;
   try {
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     await document.fonts.ready;
     await Promise.all([...contentEl.querySelectorAll('img')].map((img) =>
       img.complete ? Promise.resolve() : new Promise((res) => {
@@ -3585,12 +3998,27 @@ async function exportImage() {
         img.addEventListener('error', res, { once: true });
       })
     ));
-    const width = document.documentElement.clientWidth;
-    const fullHeight = document.documentElement.scrollHeight;
-    const height = Math.min(fullHeight, 16000);
-    const res = await api.exportImage({ width, height });
+    const width = Math.max(1, document.documentElement.clientWidth);
+    const fullHeight = Math.max(1, document.documentElement.scrollHeight);
+    const preset = state.exportPresets.image;
+    const outputWidth = Math.max(320, Number(preset.width) || width * 2);
+    const scale = outputWidth / width;
+    const segmentHeight = Math.max(1, Math.floor(16000 / scale));
+    const segments = [];
+    for (let y = 0; y < fullHeight; y += segmentHeight) {
+      segments.push({ y, height: Math.min(segmentHeight, fullHeight - y) });
+    }
+    const res = await api.exportImage({
+      width,
+      fullHeight,
+      outputWidth,
+      format: preset.format === 'jpeg' ? 'jpeg' : 'png',
+      quality: Number(preset.quality) || 0.92,
+      segments,
+    });
     if (res && res.saved) {
-      toast(fullHeight > 16000 ? tf('exportedTruncated', { name: api.basename(res.path) }) : tf('exported', { name: api.basename(res.path) }));
+      const count = res.paths?.length || 1;
+      toast(count > 1 ? tf('exportedImageParts', { count, name: api.basename(res.path) }) : tf('exported', { name: api.basename(res.path) }));
     } else if (res && res.error) {
       toast('长图导出失败：' + res.error);
     }
@@ -3625,6 +4053,56 @@ async function exportPandoc(format) {
 
 /* ---------- HTML 导出 ---------- */
 
+async function buildExportHtml({ bare = false, strategy = state.exportPresets.html.imageStrategy } = {}) {
+  let css = '';
+  if (!bare) {
+    const fonts = await api.htmlAssets();
+    css = [...document.styleSheets]
+      .map((ss) => { try { return [...ss.cssRules].map((r) => r.cssText).join('\n'); } catch { return ''; } })
+      .join('\n');
+    css = css.replace(/url\((["']?)([^)"']+\.woff2)\1\)/g, (m, q, name) => {
+      const key = name.split('/').pop();
+      return fonts[key] ? `url(${fonts[key]})` : m;
+    });
+    const custom = document.getElementById('custom-theme')?.textContent || '';
+    if (custom) css += '\n' + custom;
+  }
+  const clone = contentEl.cloneNode(true);
+  clone.querySelectorAll('button, textarea.block-overlay').forEach((n) => n.remove());
+  clone.querySelectorAll('.img-resize-wrap').forEach((n) => n.replaceWith(...n.childNodes));
+  clone.querySelectorAll('[data-blk]').forEach((n) => {
+    n.removeAttribute('data-blk');
+    n.removeAttribute('data-src');
+    n.removeAttribute('data-cfg');
+  });
+  clone.querySelectorAll('[data-mv-html]').forEach((n) => n.removeAttribute('data-mv-html'));
+  clone.querySelectorAll('img[data-orig-src]').forEach((im) => im.setAttribute('src', im.dataset.origSrc));
+  for (const im of clone.querySelectorAll('img')) {
+    im.removeAttribute('data-orig-src');
+    im.removeAttribute('draggable');
+    im.removeAttribute('data-width');
+    im.removeAttribute('data-height');
+    im.removeAttribute('style');
+    if (im.className === '') im.removeAttribute('class');
+    if ((im.getAttribute('title') || '').startsWith('点击配置图片')) im.removeAttribute('title');
+    const src = im.getAttribute('src') || '';
+    if (strategy !== 'embed' || !src || /^(https?:|data:)/i.test(src)) continue;
+    const abs = api.resolvePath(state.dir, src);
+    const data = await api.imageData(abs);
+    if (data) im.setAttribute('src', data);
+  }
+  clone.querySelectorAll('.blk-hover, .drop-target').forEach((n) => n.classList.remove('blk-hover', 'drop-target'));
+  clone.removeAttribute('contenteditable');
+  clone.className = 'markdown-body';
+  const vars = document.documentElement.getAttribute('style') || '';
+  const theme = document.documentElement.dataset.theme || 'light';
+  const title = (state.name || 'MarkView').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const styleTag = bare ? '' : `<style>\n${css}\n</style>`;
+  const bodyStyle = bare ? '' : ` style="${vars}"`;
+  const articleStyle = bare ? '' : ' style="max-width:860px;margin:0 auto;padding:32px 24px"';
+  return `<!doctype html>\n<html lang="${currentLanguage}" data-theme="${theme}">\n<head>\n<meta charset="utf-8">\n<title>${title}</title>\n${styleTag}\n</head>\n<body${bodyStyle}>\n<article class="markdown-body"${articleStyle}>\n${clone.innerHTML}\n</article>\n</body>\n</html>\n`;
+}
+
 async function exportHtml(bare = false) {
   if (exporting) return;
   if (!state.path) { toast('请先打开一个 Markdown 文件'); return; }
@@ -3633,54 +4111,9 @@ async function exportHtml(bare = false) {
   commitEditing();
   await flushEditRender();
   try {
-    let css = '';
-    if (!bare) {
-      const fonts = await api.htmlAssets();
-      css = [...document.styleSheets]
-        .map((ss) => { try { return [...ss.cssRules].map((r) => r.cssText).join('\n'); } catch { return ''; } })
-        .join('\n');
-      css = css.replace(/url\((["']?)([^)"']+\.woff2)\1\)/g, (m, q, name) => {
-        const key = name.split('/').pop();
-        return fonts[key] ? `url(${fonts[key]})` : m;
-      });
-      const custom = document.getElementById('custom-theme')?.textContent || '';
-      if (custom) css += '\n' + custom;
-    }
-    const clone = contentEl.cloneNode(true);
-    clone.querySelectorAll('button, textarea.block-overlay').forEach((n) => n.remove());
-    clone.querySelectorAll('.img-resize-wrap').forEach((n) => n.replaceWith(...n.childNodes));
-    clone.querySelectorAll('[data-blk]').forEach((n) => {
-      n.removeAttribute('data-blk');
-      n.removeAttribute('data-src');
-      n.removeAttribute('data-cfg');
-    });
-    clone.querySelectorAll('[data-mv-html]').forEach((n) => n.removeAttribute('data-mv-html'));
-    clone.querySelectorAll('img[data-orig-src]').forEach((im) => im.setAttribute('src', im.dataset.origSrc));
-    for (const im of clone.querySelectorAll('img')) {
-      im.removeAttribute('data-orig-src');
-      im.removeAttribute('draggable');
-      im.removeAttribute('data-width');
-      im.removeAttribute('data-height');
-      im.removeAttribute('style');
-      if (im.className === '') im.removeAttribute('class');
-      if ((im.getAttribute('title') || '').startsWith('点击配置图片')) im.removeAttribute('title');
-      const src = im.getAttribute('src') || '';
-      if (!src || /^(https?:|data:)/i.test(src)) continue;
-      const abs = api.resolvePath(state.dir, src);
-      const data = await api.imageData(abs);
-      if (data) im.setAttribute('src', data);
-    }
-    clone.querySelectorAll('.blk-hover, .drop-target').forEach((n) => n.classList.remove('blk-hover', 'drop-target'));
-    clone.removeAttribute('contenteditable');
-    clone.className = 'markdown-body';
-    const vars = document.documentElement.getAttribute('style') || '';
-    const theme = document.documentElement.dataset.theme || 'light';
-    const title = (state.name || 'MarkView').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const styleTag = bare ? '' : `<style>\n${css}\n</style>`;
-    const bodyStyle = bare ? '' : ` style="${vars}"`;
-    const articleStyle = bare ? '' : ' style="max-width:860px;margin:0 auto;padding:32px 24px"';
-    const html = `<!doctype html>\n<html lang="zh-CN" data-theme="${theme}">\n<head>\n<meta charset="utf-8">\n<title>${title}</title>\n${styleTag}\n</head>\n<body${bodyStyle}>\n<article class="markdown-body"${articleStyle}>\n${clone.innerHTML}\n</article>\n</body>\n</html>\n`;
-    const res = await api.exportHtml(html);
+    const strategy = state.exportPresets.html.imageStrategy;
+    const html = await buildExportHtml({ bare, strategy });
+    const res = await api.exportHtml(html, { imageStrategy: strategy });
     if (res && res.saved) toast(tf('exported', { name: api.basename(res.path) }));
     else if (res && res.error) toast('HTML 导出失败：' + res.error);
   } catch (err) {
@@ -3710,6 +4143,7 @@ function toast(msg) {
 /* ---------- 文件事件 ---------- */
 
 function onFileOpened(data) {
+  if ((data.history || 'push') === 'push') recordNavigation(data.path);
   state.path = data.path;
   state.dir = data.dir;
   state.name = data.name;
@@ -3726,8 +4160,12 @@ function onFileOpened(data) {
   state.saveFailed = false;
   if (state.edit) editor.value = data.content;
   updateSaveStatus();
+  updateFavoriteButton();
   refreshTreeActive();
-  renderMarkdown(data.content, { preserve: false });
+  renderMarkdown(data.content, { preserve: false }).then(() => {
+    renderFavorites();
+    if (data.line) jumpToLine(data.line);
+  });
 }
 
 /* ---------- 事件绑定 ---------- */
@@ -3739,6 +4177,9 @@ function bindToolbar() {
   $('#tab-articles').addEventListener('click', () => setSidebarTab('articles'));
   $('#tab-search').addEventListener('click', () => setSidebarTab('search'));
   $('#btn-open').addEventListener('click', () => api.openDialog());
+  $('#btn-nav-back').addEventListener('click', () => navigateHistory(-1));
+  $('#btn-nav-forward').addEventListener('click', () => navigateHistory(1));
+  $('#btn-favorite').addEventListener('click', toggleFavorite);
   $('#btn-theme').addEventListener('click', () => {
     const next = THEMES[(THEMES.indexOf(state.theme) + 1) % THEMES.length];
     applyTheme(next, true);
@@ -3786,6 +4227,12 @@ function bindKeys() {
       else if (tableMenu) closeTableMenu();
       else if (!floatBar.hidden) hideFloatBar();
       else if (searchOpen) closeSearch();
+    } else if (e.altKey && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      navigateHistory(-1);
+    } else if (e.altKey && e.key === 'ArrowRight') {
+      e.preventDefault();
+      navigateHistory(1);
     } else if (e.key === 'Tab') {
       const card = topModalCard();
       if (!card) return;
@@ -3827,6 +4274,7 @@ function bindIpc() {
   api.on('menu:find', openSearch);
   api.on('menu:toggle-sidebar', () => applySidebar(!state.sidebar, true));
   api.on('menu:toggle-edit', () => toggleEdit(!state.edit));
+  api.on('menu:favorite', toggleFavorite);
   api.on('wide:set', (v) => applyWide(v, false));
   api.on('focus:set', (v) => applyFocusMode(v, false));
   api.on('typewriter:set', (v) => applyTypewriter(v, false));
@@ -3835,6 +4283,13 @@ function bindIpc() {
   api.on('menu:redo', redo);
   api.on('menu:insert', insertSnippet);
   api.on('menu:typography', openTypoPanel);
+  api.on('menu:export-settings', openExportSettings);
+  api.on('menu:batch-export', openExportSettings);
+  api.on('batch:progress', (data) => {
+    const progress = $('#batch-progress');
+    progress.hidden = false;
+    progress.textContent = tf('batchProgress', { current: data.current || 0, total: data.total || 0, name: data.name || '' });
+  });
   api.on('menu:check-update', checkUpdate);
   api.on('menu:history', openHistoryDialog);
   api.on('menu:integration-settings', openIntegrationSettings);
@@ -3856,12 +4311,54 @@ function bindIpc() {
 
 /* ---------- 启动 ---------- */
 
+function bindExportSettings() {
+  $('#export-settings-save').addEventListener('click', saveExportSettings);
+  $('#export-settings-cancel').addEventListener('click', closeExportSettings);
+  $('#batch-export-start').addEventListener('click', startBatchExport);
+  $('#export-modal').addEventListener('mousedown', (e) => {
+    if (e.target.id === 'export-modal') closeExportSettings();
+  });
+}
+
+if (BATCH_MODE) {
+  window.batchRender = async (data) => {
+    state.path = data.path;
+    state.dir = data.dir;
+    state.name = data.name;
+    state.edit = false;
+    editorWrap.hidden = true;
+    welcomeEl.hidden = true;
+    contentEl.hidden = false;
+    document.body.classList.remove('no-file');
+    await renderMarkdown(data.content, { preserve: false });
+    return true;
+  };
+  window.batchReady = async () => {
+    await document.fonts.ready;
+    await Promise.all([...contentEl.querySelectorAll('img')].map((img) =>
+      img.complete ? Promise.resolve() : new Promise((resolve) => {
+        img.addEventListener('load', resolve, { once: true });
+        img.addEventListener('error', resolve, { once: true });
+      })
+    ));
+    return true;
+  };
+  window.batchExportHtml = (options = {}) => buildExportHtml({ strategy: options.imageStrategy || state.exportPresets.html.imageStrategy });
+}
+
 async function init() {
   window.addEventListener('error', (e) => console.error('window error:', e.message));
   window.addEventListener('unhandledrejection', (e) =>
     console.error('unhandled rejection:', (e.reason && e.reason.stack) || e.reason)
   );
   const cfg = await api.getConfig();
+  state.favorites = Array.isArray(cfg.favorites) ? cfg.favorites : [];
+  state.exportPresets = {
+    pdf: { ...state.exportPresets.pdf, ...(cfg.exportPresets?.pdf || {}) },
+    image: { ...state.exportPresets.image, ...(cfg.exportPresets?.image || {}) },
+    html: { ...state.exportPresets.html, ...(cfg.exportPresets?.html || {}) },
+  };
+  renderFavorites();
   applyLanguage(await api.locale());
   applyCustomCss(await api.customCss());
   applyDirection(cfg.direction || 'auto');
@@ -3888,10 +4385,12 @@ async function init() {
   bindEditor();
   bindFloatBar();
   bindTypo();
+  bindExportSettings();
   bindIpc();
   renderRecent(cfg.recent || []);
   document.body.classList.add('no-file');
   api.renderDone({ hasFile: false });
+  if (BATCH_MODE) window.batchStatus = 'ready';
 }
 
 init();

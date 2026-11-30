@@ -18,6 +18,15 @@
         <button id="btn-open" class="tool-btn" data-i18n-title="openFileTooltip" title="打开文件 (Ctrl+O)">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg>
         </button>
+        <button id="btn-nav-back" class="tool-btn" data-i18n-title="navBackTooltip" title="后退 (Alt+←)" disabled>
+          <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M7.28 2.22a.75.75 0 0 1 0 1.06L3.56 7H14.5a.75.75 0 0 1 0 1.5H3.56l3.72 3.72a.75.75 0 1 1-1.06 1.06l-5-5a.75.75 0 0 1 0-1.06l5-5a.75.75 0 0 1 1.06 0Z"/></svg>
+        </button>
+        <button id="btn-nav-forward" class="tool-btn" data-i18n-title="navForwardTooltip" title="前进 (Alt+→)" disabled>
+          <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8.72 2.22a.75.75 0 0 1 1.06 0l5 5a.75.75 0 0 1 0 1.06l-5 5a.75.75 0 1 1-1.06-1.06L12.44 8.5H1.5a.75.75 0 0 1 0-1.5h10.94L8.72 3.28a.75.75 0 0 1 0-1.06Z"/></svg>
+        </button>
+        <button id="btn-favorite" class="tool-btn" data-i18n-title="favoriteTooltip" title="收藏当前文档" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 1.5 10.1 5.8l4.9.7-3.55 3.45.84 4.88L8 12.55 3.71 14.83l.84-4.88L1 6.5l4.9-.7L8 1.5Z"/></svg>
+        </button>
       </div>
       <div id="file-title" title="MarkView">MarkView</div>
       <div class="toolbar-right">
@@ -54,10 +63,20 @@
           </div>
         </div>
         <nav id="toc"></nav>
+        <div id="favorite-panel" hidden>
+          <div class="sidebar-section-title" data-i18n="favorites">收藏</div>
+          <div id="favorite-list"></div>
+        </div>
         <div id="file-tree" hidden></div>
         <div id="article-list" hidden></div>
         <div id="global-search-panel" hidden>
-          <input id="global-search-input" type="search" data-i18n-placeholder="globalSearchPlaceholder" placeholder="在当前文件夹正文中搜索…" spellcheck="false" />
+        <div class="global-search-controls">
+          <select id="global-search-scope" data-i18n="searchScope" aria-label="搜索范围">
+            <option value="folder" data-i18n="searchFolder">当前文件夹</option>
+            <option value="document" data-i18n="searchDocument">当前文档</option>
+          </select>
+          <input id="global-search-input" type="search" data-i18n-placeholder="globalSearchPlaceholder" placeholder="搜索文件名或正文…" spellcheck="false" />
+        </div>
           <div id="global-search-results"></div>
         </div>
       </aside>
@@ -154,6 +173,52 @@
       <div class="link-btns">
         <button id="typo-reset">恢复默认</button>
         <button id="typo-close" class="primary">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="export-modal" class="link-modal" hidden>
+    <div class="link-card export-card">
+      <h3 data-i18n="exportSettings">导出设置</h3>
+      <div class="export-grid">
+        <label><span data-i18n="pdfPageSize">PDF 纸张</span>
+          <select id="export-pdf-size"><option value="A4">A4</option><option value="Letter">Letter</option></select>
+        </label>
+        <label><span data-i18n="exportMargin">页边距</span>
+          <input id="export-pdf-margin" type="number" min="0" max="2" step="0.1" value="0.7" />
+        </label>
+        <label><span data-i18n="pdfTheme">PDF 主题</span>
+          <select id="export-pdf-theme"><option value="light" data-i18n="lightTheme">浅色主题</option><option value="current" data-i18n="currentTheme">跟随主题</option></select>
+        </label>
+        <label><span data-i18n="imageFormat">图片格式</span>
+          <select id="export-image-format"><option value="png">PNG</option><option value="jpeg">JPEG</option></select>
+        </label>
+        <label><span data-i18n="imageWidth">图片宽度</span>
+          <input id="export-image-width" type="number" min="320" max="4096" step="10" value="0" />
+        </label>
+        <label><span data-i18n="jpegQuality">JPEG 质量</span>
+          <input id="export-image-quality" type="number" min="0.1" max="1" step="0.05" value="0.92" />
+        </label>
+        <label class="export-wide"><span data-i18n="htmlImageStrategy">HTML 图片策略</span>
+          <select id="export-html-strategy">
+            <option value="embed" data-i18n="embedImages">内嵌图片</option>
+            <option value="relative" data-i18n="relativeImages">保留相对路径</option>
+            <option value="copy" data-i18n="copyImages">复制 assets 文件夹</option>
+          </select>
+        </label>
+      </div>
+      <div class="export-batch">
+        <h4 data-i18n="batchExport">批量导出</h4>
+        <p data-i18n="batchExportHint">导出当前文件夹的 Markdown 文件，不包含子目录。</p>
+        <div class="export-batch-row">
+          <select id="batch-export-format"><option value="pdf">PDF</option><option value="html">HTML</option></select>
+          <button id="batch-export-start" data-i18n="startBatchExport">选择目录并导出</button>
+        </div>
+        <div id="batch-progress" hidden></div>
+      </div>
+      <div class="link-btns">
+        <button id="export-settings-cancel" data-i18n="cancel">取消</button>
+        <button id="export-settings-save" class="primary" data-i18n="savePreset">保存预设</button>
       </div>
     </div>
   </div>

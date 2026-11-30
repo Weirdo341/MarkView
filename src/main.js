@@ -87,6 +87,7 @@ const audit4Test = rawArgs.includes('--audit4-test');
 const audit5Test = rawArgs.includes('--audit5-test');
 const pandocMock = rawArgs.includes('--pandoc-mock');
 const uploadMock = rawArgs.includes('--upload-mock');
+const feature6Test = flagValue('feature6-test');
 const devTestMode = rawArgs.some((a) => a.startsWith('--') && /(test|shot|mock)/.test(a));
 const htmlOut = artifact(flagValue('html-out'));
 if (capturePath || pdfOut || imgOut || htmlOut) fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
@@ -108,13 +109,21 @@ let devImgResolve = null;
 let devHtmlTarget = null;
 let devHtmlResolve = null;
 let devPandocTarget = null;
+let devBatchDir = null;
+let devBatchCancel = false;
 const externalOpens = [];
+const folderOpens = [];
 let devRunStarted = false;
 let devOriginalLanguage = null;
 let editMode = false;
 let selfWrite = null;
 
-const config = { theme: 'light', font: 'sans', zoom: 0, sidebar: true, wide: false, spellcheck: false, language: 'auto', direction: 'auto', customCssEnabled: true, snapshotEnabled: true, snapshotMax: 50, snapshotDays: 30, pandocPath: '', imageUploadCommand: '', recent: [], lastFile: null, window: null };
+const DEFAULT_EXPORT_PRESETS = {
+  pdf: { pageSize: 'A4', margin: 0.7, theme: 'light' },
+  image: { format: 'png', width: 0, quality: 0.92 },
+  html: { imageStrategy: 'embed' },
+};
+const config = { theme: 'light', font: 'sans', zoom: 0, sidebar: true, wide: false, spellcheck: false, language: 'auto', direction: 'auto', customCssEnabled: true, snapshotEnabled: true, snapshotMax: 50, snapshotDays: 30, pandocPath: '', imageUploadCommand: '', recent: [], favorites: [], exportPresets: DEFAULT_EXPORT_PRESETS, lastFile: null, window: null };
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
 const customCssPath = () => path.join(app.getPath('userData'), 'custom.css');
 
@@ -259,7 +268,13 @@ ipcMain.handle('pandoc:export', async (e, format) => {
 
 function loadConfig() {
   try {
-    Object.assign(config, JSON.parse(fs.readFileSync(configPath(), 'utf8')));
+    const saved = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    Object.assign(config, saved);
+    config.exportPresets = {
+      pdf: { ...DEFAULT_EXPORT_PRESETS.pdf, ...(saved.exportPresets?.pdf || {}) },
+      image: { ...DEFAULT_EXPORT_PRESETS.image, ...(saved.exportPresets?.image || {}) },
+      html: { ...DEFAULT_EXPORT_PRESETS.html, ...(saved.exportPresets?.html || {}) },
+    };
   } catch {}
 }
 
@@ -405,6 +420,12 @@ function buildMenu() {
       submenu: [
         { label: '打开…', accelerator: 'CmdOrCtrl+O', click: () => openDialog() },
         { label: '最近打开', submenu: recentItems },
+        { label: '收藏当前文档', id: 'favorite-current', click: () => win?.webContents.send('menu:favorite') },
+        { label: '打开所在文件夹', id: 'open-containing-folder', click: () => {
+          if (!currentFile) return;
+          if (feature6Test) folderOpens.push(currentFile);
+          else shell.showItemInFolder(currentFile);
+        } },
         { type: 'separator' },
         { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => win?.webContents.send('menu:save') },
         { label: '版本历史…', id: 'history-open', click: () => win?.webContents.send('menu:history') },
@@ -414,6 +435,8 @@ function buildMenu() {
         { label: '导出为长图…', accelerator: 'CmdOrCtrl+Shift+E', click: () => win?.webContents.send('image:prepare') },
         { label: '导出为 HTML…', accelerator: 'CmdOrCtrl+Shift+H', click: () => win?.webContents.send('html:prepare') },
         { label: '导出 HTML（无样式）…', click: () => win?.webContents.send('html:prepare-bare') },
+        { label: '导出设置…', id: 'export-settings', click: () => win?.webContents.send('menu:export-settings') },
+        { label: '批量导出…', id: 'batch-export', click: () => win?.webContents.send('menu:batch-export') },
         {
           label: 'Pandoc 导出',
           submenu: [
@@ -626,7 +649,7 @@ async function openDialog() {
   if (!res.canceled && res.filePaths[0]) openPath(res.filePaths[0]);
 }
 
-async function openPath(p) {
+async function openPath(p, options = {}) {
   if (!win) return;
   p = path.resolve(p);
   let content;
@@ -642,7 +665,7 @@ async function openPath(p) {
   saveConfig();
   buildMenu();
   win.setTitle(`${path.basename(p)} — MarkView`);
-  win.webContents.send('file:opened', { path: p, dir: path.dirname(p), name: path.basename(p), content });
+  win.webContents.send('file:opened', { path: p, dir: path.dirname(p), name: path.basename(p), content, history: options.history || 'push', line: Number(options.line) || 0 });
   watchFile(p);
 }
 
@@ -690,19 +713,23 @@ function watchFile(p) {
   start();
 }
 
-const PDF_OPTIONS = {
-  printBackground: true,
-  pageSize: 'A4',
-  margins: { top: 0.7, bottom: 0.7, left: 0.6, right: 0.6 },
-  displayHeaderFooter: true,
-  headerTemplate: '<span></span>',
-  footerTemplate:
-    '<div style="width:100%;font-size:9px;color:#999999;text-align:center;font-family:sans-serif;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
-};
+function pdfOptions(preset = {}) {
+  const pageSize = preset.pageSize === 'Letter' ? 'Letter' : 'A4';
+  const margin = Math.max(0, Math.min(2, Number(preset.margin) || 0));
+  return {
+    printBackground: true,
+    pageSize,
+    margins: { top: margin, bottom: margin, left: margin, right: margin },
+    displayHeaderFooter: true,
+    headerTemplate: '<span></span>',
+    footerTemplate:
+      '<div style="width:100%;font-size:9px;color:#999999;text-align:center;font-family:sans-serif;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+  };
+}
 
 ipcMain.handle('dialog:open', () => openDialog());
-ipcMain.handle('file:open', (e, p) => {
-  if (typeof p === 'string') openPath(p);
+ipcMain.handle('file:open', (e, p, options) => {
+  if (typeof p === 'string') openPath(p, options || {});
 });
 ipcMain.handle('config:get', () => config);
 function parseVer(v) {
@@ -768,46 +795,74 @@ ipcMain.handle('fs:articles', async (e, dir) => {
 });
 
 const SEARCH_SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'package', '.runtime', 'release']);
-async function searchMarkdown(dir, query, root, results, budget) {
-  if (results.length >= 200 || budget.files >= 2000) return;
+const searchJobs = new Map();
+let searchJobSeq = 0;
+
+async function searchMarkdownFile(full, query, root, results, budget, job) {
+  if (job?.cancelled || results.length >= 200 || budget.files >= 2000) return;
+  if (!MD_EXTS.has(path.extname(full).toLowerCase())) return;
+  budget.files++;
+  const name = path.relative(root, full).replace(/\\/g, '/');
+  if (path.basename(full).toLowerCase().includes(query.toLowerCase())) {
+    results.push({ path: full, name, line: 0, preview: path.basename(full), kind: 'filename' });
+  }
+  try {
+    const st = await fs.promises.stat(full);
+    if (job?.cancelled || st.size > 2 * 1024 * 1024) return;
+    const text = await fs.promises.readFile(full, 'utf8');
+    if (job?.cancelled) return;
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length && results.length < 200; i++) {
+      const at = lines[i].toLowerCase().indexOf(query.toLowerCase());
+      if (at < 0) continue;
+      results.push({ path: full, name, line: i + 1, preview: lines[i].trim().slice(0, 180), kind: 'content' });
+      if (results.filter((x) => x.path === full && x.kind === 'content').length >= 5) break;
+    }
+  } catch {}
+}
+
+async function searchMarkdown(dir, query, root, results, budget, job) {
+  if (job?.cancelled || results.length >= 200 || budget.files >= 2000) return;
   let entries;
   try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+  if (job?.cancelled) return;
   entries.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
   for (const entry of entries) {
-    if (results.length >= 200 || budget.files >= 2000) return;
+    if (job?.cancelled || results.length >= 200 || budget.files >= 2000) return;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (!entry.name.startsWith('.') && !SEARCH_SKIP_DIRS.has(entry.name)) await searchMarkdown(full, query, root, results, budget);
-      continue;
+      if (!entry.name.startsWith('.') && !SEARCH_SKIP_DIRS.has(entry.name)) await searchMarkdown(full, query, root, results, budget, job);
+    } else if (entry.isFile()) {
+      await searchMarkdownFile(full, query, root, results, budget, job);
     }
-    if (!entry.isFile() || !MD_EXTS.has(path.extname(entry.name).toLowerCase())) continue;
-    budget.files++;
-    try {
-      const st = await fs.promises.stat(full);
-      if (st.size > 2 * 1024 * 1024) continue;
-      const text = await fs.promises.readFile(full, 'utf8');
-      const lines = text.split(/\r?\n/);
-      for (let i = 0; i < lines.length && results.length < 200; i++) {
-        const at = lines[i].toLowerCase().indexOf(query.toLowerCase());
-        if (at < 0) continue;
-        results.push({
-          path: full,
-          name: path.relative(root, full).replace(/\\/g, '/'),
-          line: i + 1,
-          preview: lines[i].trim().slice(0, 180),
-        });
-        if (results.filter((x) => x.path === full).length >= 5) break;
-      }
-    } catch {}
   }
 }
-ipcMain.handle('fs:search', async (e, dir, query) => {
+
+ipcMain.handle('fs:search', async (e, dir, query, options = {}) => {
   if (typeof dir !== 'string' || typeof query !== 'string') return [];
   const q = query.trim().slice(0, 200);
   if (q.length < 2) return [];
+  const id = typeof options.id === 'string' ? options.id : String(++searchJobSeq);
+  const job = { cancelled: false };
+  searchJobs.set(id, job);
   const results = [];
-  await searchMarkdown(path.resolve(dir), q, path.resolve(dir), results, { files: 0 });
-  return results;
+  try {
+    if (options.scope === 'document' && typeof options.file === 'string') {
+      const file = path.resolve(options.file);
+      await searchMarkdownFile(file, q, path.dirname(file), results, { files: 0 }, job);
+    } else {
+      await searchMarkdown(path.resolve(dir), q, path.resolve(dir), results, { files: 0 }, job);
+    }
+    return job.cancelled ? [] : results;
+  } finally {
+    if (searchJobs.get(id) === job) searchJobs.delete(id);
+  }
+});
+
+ipcMain.handle('fs:search-cancel', (e, id) => {
+  const job = searchJobs.get(id);
+  if (job) job.cancelled = true;
+  return Boolean(job);
 });
 
 ipcMain.handle('html:imageData', async (e, p) => {
@@ -936,9 +991,9 @@ ipcMain.on('find:start', (e, text, opts) => {
 });
 ipcMain.on('find:stop', () => win?.webContents.stopFindInPage('clearSelection'));
 
-ipcMain.handle('pdf:export', async () => {
+ipcMain.handle('pdf:export', async (e, options = {}) => {
   if (!win || !currentFile) return { canceled: true };
-  const data = await win.webContents.printToPDF(PDF_OPTIONS);
+  const data = await win.webContents.printToPDF(pdfOptions(options));
   if (devPdfTarget) {
     const target = devPdfTarget;
     devPdfTarget = null;
@@ -958,11 +1013,18 @@ ipcMain.handle('pdf:export', async () => {
   return { saved: true, path: res.filePath };
 });
 
-ipcMain.handle('image:export', async (e, dims) => {
+ipcMain.handle('image:export', async (e, dims = {}) => {
   if (!win || !currentFile) return { canceled: true };
-  const width = Number(dims && dims.width);
-  const height = Number(dims && dims.height);
-  if (!width || !height) return { canceled: true };
+  const width = Number(dims.width);
+  const fullHeight = Number(dims.fullHeight || dims.height);
+  if (!width || !fullHeight) return { canceled: true };
+  const format = dims.format === 'jpeg' ? 'jpeg' : 'png';
+  const outputWidth = Math.max(1, Number(dims.outputWidth) || width * 2);
+  const scale = outputWidth / width;
+  const quality = Math.round(Math.max(0, Math.min(1, Number(dims.quality) || 0.92)) * 100);
+  const segments = Array.isArray(dims.segments) && dims.segments.length
+    ? dims.segments
+    : [{ y: 0, height: fullHeight }];
   const dbg = win.webContents.debugger;
   let attached = false;
   try {
@@ -973,30 +1035,41 @@ ipcMain.handle('image:export', async (e, dims) => {
   } catch (err) {
     return { error: err.message };
   }
+  const buffers = [];
   try {
-    const { data } = await dbg.sendCommand('Page.captureScreenshot', {
-      format: 'png',
-      captureBeyondViewport: true,
-      clip: { x: 0, y: 0, width, height, scale: 2 },
-    });
-    const buf = Buffer.from(data, 'base64');
-    if (devImgTarget) {
-      const target = devImgTarget;
-      devImgTarget = null;
-      await fs.promises.writeFile(target, buf);
-      if (devImgResolve) devImgResolve();
-      devImgResolve = null;
-      return { saved: true, path: target };
+    for (const segment of segments) {
+      const height = Math.max(1, Number(segment.height));
+      const y = Math.max(0, Number(segment.y) || 0);
+      const { data } = await dbg.sendCommand('Page.captureScreenshot', {
+        format,
+        quality: format === 'jpeg' ? quality : undefined,
+        captureBeyondViewport: true,
+        clip: { x: 0, y, width, height, scale },
+      });
+      buffers.push(Buffer.from(data, 'base64'));
     }
-    const defaultName = path.basename(currentFile, path.extname(currentFile)) + '.png';
-    const res = await dialog.showSaveDialog(win, {
-      title: '导出长图',
-      defaultPath: path.join(path.dirname(currentFile), defaultName),
-      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    let target = devImgTarget;
+    devImgTarget = null;
+    if (!target) {
+      const ext = format === 'jpeg' ? 'jpg' : 'png';
+      const defaultName = path.basename(currentFile, path.extname(currentFile)) + '.' + ext;
+      const res = await dialog.showSaveDialog(win, {
+        title: '导出图片',
+        defaultPath: path.join(path.dirname(currentFile), defaultName),
+        filters: [{ name: format === 'jpeg' ? 'JPEG 图片' : 'PNG 图片', extensions: [ext] }],
+      });
+      if (res.canceled || !res.filePath) return { canceled: true };
+      target = res.filePath;
+    }
+    const parsed = path.parse(target);
+    const paths = buffers.map((buf, index) => {
+      const file = index === 0 ? target : path.join(parsed.dir, `${parsed.name}-${index + 1}${parsed.ext}`);
+      fs.writeFileSync(file, buf);
+      return file;
     });
-    if (res.canceled || !res.filePath) return { canceled: true };
-    await fs.promises.writeFile(res.filePath, buf);
-    return { saved: true, path: res.filePath };
+    if (devImgResolve) devImgResolve();
+    devImgResolve = null;
+    return { saved: true, path: paths[0], paths };
   } catch (err) {
     return { error: err.message };
   } finally {
@@ -1009,12 +1082,21 @@ ipcMain.handle('clipboard:write', (e, text) => {
   clipboard.writeText(text);
   return clipboard.readText() === text;
 });
-ipcMain.handle('html:export', async (e, html) => {
+async function copyHtmlAssets(target) {
+  if (!currentFile) return;
+  const source = path.join(path.dirname(currentFile), 'assets');
+  try {
+    await fs.promises.cp(source, path.join(path.dirname(target), 'assets'), { recursive: true, force: true });
+  } catch {}
+}
+
+ipcMain.handle('html:export', async (e, html, options = {}) => {
   if (!win || !currentFile || typeof html !== 'string') return { canceled: true };
   if (devHtmlTarget) {
     const target = devHtmlTarget;
     devHtmlTarget = null;
     await fs.promises.writeFile(target, html, 'utf8');
+    if (options.imageStrategy === 'copy') await copyHtmlAssets(target);
     if (devHtmlResolve) devHtmlResolve();
     devHtmlResolve = null;
     return { saved: true, path: target };
@@ -1027,6 +1109,7 @@ ipcMain.handle('html:export', async (e, html) => {
   });
   if (res.canceled || !res.filePath) return { canceled: true };
   await fs.promises.writeFile(res.filePath, html, 'utf8');
+  if (options.imageStrategy === 'copy') await copyHtmlAssets(res.filePath);
   return { saved: true, path: res.filePath };
 });
 
@@ -1042,7 +1125,92 @@ ipcMain.handle('html:assets', async () => {
   return out;
 });
 
+ipcMain.handle('batch:export', async (e, dir, format) => {
+  if (!win || typeof dir !== 'string') return { error: t('openFirst') };
+  const sourceDir = path.resolve(dir);
+  let entries;
+  try { entries = await fs.promises.readdir(sourceDir, { withFileTypes: true }); }
+  catch (err) { return { error: err.message }; }
+  const files = entries
+    .filter((entry) => entry.isFile() && MD_EXTS.has(path.extname(entry.name).toLowerCase()))
+    .map((entry) => path.join(sourceDir, entry.name))
+    .sort((a, b) => a.localeCompare(b, 'zh'));
+  if (!files.length) return { error: t('batchNoFiles') };
+  if (devBatchCancel) { devBatchCancel = false; return { canceled: true }; }
+  let outputDir = devBatchDir;
+  devBatchDir = null;
+  if (!outputDir) {
+    const res = await dialog.showOpenDialog(win, {
+      title: t('batchChooseOutput'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    outputDir = res.filePaths[0];
+  }
+  await fs.promises.mkdir(outputDir, { recursive: true });
+  const exportWin = new BrowserWindow({
+    show: false,
+    width: 1000,
+    height: 800,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  const completed = [];
+  const failed = [];
+  try {
+    await exportWin.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { batch: '1' } });
+    await exportWin.webContents.executeJavaScript(`(async () => {
+      for (let i = 0; i < 100 && window.batchStatus !== 'ready'; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      return window.batchStatus === 'ready';
+    })()`);
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const name = path.basename(file);
+      win.webContents.send('batch:progress', { current: i + 1, total: files.length, name });
+      const base = path.basename(file, path.extname(file));
+      const target = path.join(outputDir, base + (format === 'html' ? '.html' : '.pdf'));
+      if (fs.existsSync(target)) {
+        failed.push({ path: file, error: t('batchFileExists') });
+        continue;
+      }
+      try {
+        const content = await fs.promises.readFile(file, 'utf8');
+        await exportWin.webContents.executeJavaScript(`window.batchRender(${JSON.stringify({ path: file, dir: path.dirname(file), name, content })})`);
+        await exportWin.webContents.executeJavaScript('window.batchReady()');
+        if (format === 'html') {
+          const strategy = config.exportPresets.html.imageStrategy;
+          const html = await exportWin.webContents.executeJavaScript(`window.batchExportHtml(${JSON.stringify({ imageStrategy: strategy })})`);
+          await fs.promises.writeFile(target, html, 'utf8');
+        } else {
+          const preset = config.exportPresets.pdf;
+          await exportWin.webContents.executeJavaScript(`document.body.classList.toggle('print-mode', ${preset.theme !== 'current'}); document.body.classList.toggle('print-current', ${preset.theme === 'current'});`);
+          const data = await exportWin.webContents.printToPDF(pdfOptions(preset));
+          await fs.promises.writeFile(target, data);
+        }
+        completed.push(file);
+      } catch (err) {
+        failed.push({ path: file, error: err.message || String(err) });
+      }
+    }
+    if (format === 'html' && config.exportPresets.html.imageStrategy === 'copy') {
+      try {
+        await fs.promises.cp(path.join(sourceDir, 'assets'), path.join(outputDir, 'assets'), { recursive: true, force: true });
+      } catch {}
+    }
+    return { saved: true, files: completed, failed };
+  } catch (err) {
+    return { error: err.message || String(err) };
+  } finally {
+    exportWin.destroy();
+  }
+});
+
 ipcMain.on('render:done', async (e, info) => {
+  if (e.sender !== win?.webContents) return;
   const hasFile = Boolean(info && info.hasFile);
   if (!autoOpenDone) {
     autoOpenDone = true;
@@ -1058,6 +1226,30 @@ ipcMain.on('render:done', async (e, info) => {
     setTimeout(async () => {
       try {
         beginDevLanguageIsolation();
+        if (feature6Test) {
+          const savedConfig = JSON.parse(JSON.stringify(config));
+          try {
+            const { runFeature6Tests } = await import('../test/feature6.mjs');
+            await runFeature6Tests({
+              win,
+              group: feature6Test,
+              outputDir: ARTIFACT_DIR,
+              folderOpens,
+              setPdfTarget: (p) => { devPdfTarget = p; },
+              setImgTarget: (p) => { devImgTarget = p; },
+              setHtmlTarget: (p) => { devHtmlTarget = p; },
+              setBatchDir: (p) => { devBatchDir = p; },
+              setBatchCancel: (value) => { devBatchCancel = Boolean(value); },
+            });
+          } finally {
+            Object.assign(config, savedConfig);
+            saveConfig();
+            buildMenu();
+            restoreDevLanguageIsolation();
+          }
+          app.quit();
+          return;
+        }
         if (dirtyExport && currentFile) {
           win.webContents.send('focus:set', true);
           win.webContents.send('typewriter:set', true);
@@ -1920,16 +2112,27 @@ ipcMain.on('render:done', async (e, info) => {
           };
           try {
             await open(a);
-            await check('anchor', () => ej(
-              `(async () => { const h = [...document.querySelectorAll('#content h2')].find((x) => x.textContent === '第二节');
-                 if (!h) return false;
-                 for (let i = 0; i < 30; i++) { const p = document.createElement('p'); p.textContent = '填充 ' + i; h.before(p); }
-                 const link = document.querySelector('#content a[href^="#"]');
-                 link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
-                 await new Promise((res) => setTimeout(res, 900));
-                 const sc = document.getElementById('scroll');
-                 return sc.scrollTop > 100 && Math.abs(h.getBoundingClientRect().top - sc.getBoundingClientRect().top) < 260; })()`
-            ));
+            await check('anchor', async () => {
+              await ej(
+                `(async () => { const h = [...document.querySelectorAll('#content h2')].find((x) => x.textContent === '第二节');
+                   if (!h) return false;
+                   for (let i = 0; i < 30; i++) { const p = document.createElement('p'); p.textContent = '填充 ' + i; h.before(p); }
+                   const link = document.querySelector('#content a[href^="#"]');
+                   link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+                   return true; })()`
+              );
+              for (let i = 0; i < 50; i++) {
+                await wait(100);
+                const settled = await ej(
+                  `(() => { const h = [...document.querySelectorAll('#content h2')].find((x) => x.textContent === '第二节');
+                     if (!h) return false;
+                     const sc = document.getElementById('scroll');
+                     return sc.scrollTop > 100 && Math.abs(h.getBoundingClientRect().top - sc.getBoundingClientRect().top) < 260; })()`
+                );
+                if (settled) return true;
+              }
+              return false;
+            });
             await open(a);
             await check('underline', async () => await ej(`!!document.querySelector('#content u')`) && (await fs.promises.readFile(a, 'utf8')).includes('++下划线++'));
             await check('yaml', async () => await ej(`!!document.querySelector('#content .yaml-frontmatter')`) && (await fs.promises.readFile(a, 'utf8')).startsWith('---\ntitle:'));

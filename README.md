@@ -19,14 +19,12 @@
 
 **下载安装包**（GitHub Releases）：
 
-> v2.2.0 本次发布源码与更新说明，未重新生成安装包。下方为最近一次已打包版本 v2.0.1。
+- 安装版：[MarkView-Setup-2.2.0-20261130.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.2.0-20261130/MarkView-Setup-2.2.0-20261130.exe)
+- 便携版：[MarkView-Portable-2.2.0-20261130.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.2.0-20261130/MarkView-Portable-2.2.0-20261130.exe)
 
-- 安装版：[MarkView-Setup-2.0.1-20261126.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.0.1-20261126/MarkView-Setup-2.0.1-20261126.exe)
-- 便携版：[MarkView-Portable-2.0.1-20261126.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.0.1-20261126/MarkView-Portable-2.0.1-20261126.exe)
+**安装版**：双击 `MarkView-Setup-2.2.0-20261130.exe`，按向导选择安装目录（可创建桌面快捷方式）。安装后在开始菜单或桌面启动 MarkView。
 
-**安装版**：双击 `MarkView-Setup-2.0.1-20261126.exe`，按向导选择安装目录（可创建桌面快捷方式）。安装后在开始菜单或桌面启动 MarkView。
-
-**便携版**：双击 `MarkView-Portable-2.0.1-20261126.exe` 直接运行，无需安装，可放在 U 盘随身携带。
+**便携版**：双击 `MarkView-Portable-2.2.0-20261130.exe` 直接运行，无需安装，可放在 U 盘随身携带。
 
 **源码运行**（开发者）：需要 Node.js 18+。
 
@@ -137,7 +135,7 @@ node scripts/unassociate.mjs
 - 修复：当前文档搜索不再读取同目录其他文件；批量导出跳过已有文件，避免覆盖
 - 修复：隐藏或最小化窗口时长图导出卡死；批量导出取消后显示明确状态
 - 验证：Browser CDP UI 自动化、feature6 四组测试、既有两组回归、跨平台静态检查全部通过
-- 发布：源码版本，未重新生成安装包
+- 发布：Windows Setup / Portable 已打包并上传，打包后冒烟测试通过，本地稳定副本已更新到 2.2.0
 
 **v2.0.1 (Date 20261126)**
 

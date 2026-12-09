@@ -2251,7 +2251,7 @@ function tagBlocks() {
 function serChildren(node) {
   let out = '';
   for (const n of node.childNodes) {
-    if (n.nodeType === 3) out += n.textContent.replace(/([\\`*_\[\]])/g, '\\$1');
+    if (n.nodeType === 3) out += n.textContent.replace(/\u200B/g, '').replace(/([\\`*_\[\]])/g, '\\$1');
     else if (n.nodeType === 1) out += serInlineEl(n);
   }
   return out;
@@ -2325,7 +2325,7 @@ function serInlineEl(n) {
 
 function inlineSer(node) {
   if (node.nodeType === 1 && node.hasAttribute('data-mv-html')) return rawHtmlOut(node);
-  if (node.nodeType === 3) return node.textContent.replace(/([\\`*_\[\]])/g, '\\$1');
+  if (node.nodeType === 3) return node.textContent.replace(/\u200B/g, '').replace(/([\\`*_\[\]])/g, '\\$1');
   if (node.nodeType !== 1) return '';
   const t = node.tagName;
   const isInline = t === 'BR' || t === 'DIV' || t === 'BUTTON' || t === 'TEXTAREA' || t === 'INPUT' ||
@@ -2435,7 +2435,7 @@ function serializeDoc(root) {
     const ser = serializeBlockEl(el);
     if (ser === null) continue;
     out.push(ser);
-    const gap = state.gaps[Number(el.dataset.blk)];
+    const gap = el.dataset.blk !== undefined ? state.gaps[Number(el.dataset.blk)] : '';
     if (gap !== undefined && gap !== null) out.push(gap);
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
@@ -2469,18 +2469,21 @@ function caretRestore(snap) {
   const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
   let remaining = snap.offset;
   let node;
+  let target = null;
+  let off = 0;
   while ((node = walker.nextNode())) {
-    if (remaining <= node.textContent.length) {
-      const sel = document.getSelection();
-      const r = document.createRange();
-      r.setStart(node, remaining);
-      r.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(r);
-      return;
-    }
+    if (remaining <= node.textContent.length) { target = node; off = remaining; break; }
     remaining -= node.textContent.length;
+    target = node;
+    off = node.textContent.length;
   }
+  const sel = document.getSelection();
+  const r = document.createRange();
+  if (target) r.setStart(target, off);
+  else r.selectNodeContents(blockEl);
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
 }
 
 let lastSelSnap = null;
@@ -2550,6 +2553,17 @@ function syncNow() {
   clearTimeout(liveTimer);
   state.raw = serializeDoc(contentEl);
   tagBlocks();
+}
+
+function flushLive() {
+  if (state.edit) return;
+  clearTimeout(liveTimer);
+  const next = serializeDoc(contentEl);
+  if (next === state.raw) return;
+  pushUndo();
+  syncNow();
+  saveCurrent();
+  updateStats();
 }
 
 async function commitLive() {
@@ -2632,34 +2646,30 @@ function undo() {
     if (document.execCommand('undo')) return;
     nativeUndoOk = false;
   }
-  if (!state.edit && document.activeElement === contentEl && nativeUndoOk) {
-    if (document.execCommand('undo')) return;
-    nativeUndoOk = false;
-  }
+  if (!state.edit) flushLive();
   if (!undoStack.length) { toast('没有可撤销的操作'); return; }
+  const snap = state.edit ? null : caretSnapshot();
   cancelEditing();
   redoStack.push(state.raw);
   state.raw = undoStack.pop();
   if (state.edit) editor.value = state.raw;
   saveCurrent();
-  renderMarkdown(state.raw, { preserve: true });
+  renderMarkdown(state.raw, { preserve: true }).then(() => { if (snap) caretRestore(snap); });
 }
 function redo() {
   if (state.edit && document.activeElement === editor && nativeUndoOk) {
     if (document.execCommand('redo')) return;
     nativeUndoOk = false;
   }
-  if (!state.edit && document.activeElement === contentEl && nativeUndoOk) {
-    if (document.execCommand('redo')) return;
-    nativeUndoOk = false;
-  }
+  if (!state.edit) flushLive();
   if (!redoStack.length) { toast('没有可重做的操作'); return; }
+  const snap = state.edit ? null : caretSnapshot();
   cancelEditing();
   undoStack.push(state.raw);
   state.raw = redoStack.pop();
   if (state.edit) editor.value = state.raw;
   saveCurrent();
-  renderMarkdown(state.raw, { preserve: true });
+  renderMarkdown(state.raw, { preserve: true }).then(() => { if (snap) caretRestore(snap); });
 }
 
 function commitEditing() {
@@ -2817,6 +2827,18 @@ function onContentClick(e) {
     return;
   }
   if (e.target.closest('.copy-btn, .blk-drag, .blk-delete, .table-cfg-btn')) return;
+  if (e.target === contentEl) {
+    const last = contentEl.lastElementChild;
+    if (last && e.clientY > last.getBoundingClientRect().bottom) {
+      e.preventDefault();
+      if (last.tagName === 'P' && !last.textContent.trim()) { placeCaret(last, false); return; }
+      const p = document.createElement('p');
+      p.append(document.createElement('br'));
+      contentEl.append(p);
+      placeCaret(p, false);
+      return;
+    }
+  }
   const a0 = e.target.closest('a');
   if (a0) {
     e.preventDefault();
@@ -3061,6 +3083,16 @@ function onReadBeforeInput(e) {
     return;
   }
 
+  if (range.collapsed && (e.data === ']' || e.data === ')' || e.data === '}') && range.startContainer.nodeType === 3 && range.startContainer.textContent[range.startOffset] === e.data) {
+    e.preventDefault();
+    range.setStart(range.startContainer, range.startOffset + 1);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    notifyContentInput(e.inputType, e.data);
+    return;
+  }
+
   const pairs = { '[': '[]', '(': '()', '{': '{}' };
   const pair = pairs[e.data];
   if (pair && range.collapsed) {
@@ -3075,64 +3107,225 @@ function onReadBeforeInput(e) {
   }
 }
 
+function autoInlineFormat() {
+  const sel = document.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return;
+  const node = sel.anchorNode;
+  if (!node || node.nodeType !== 3 || !contentEl.contains(node)) return;
+  if (node.parentElement?.closest('code, pre, .katex, .mermaid-block, .yaml-frontmatter')) return;
+  const offset = sel.anchorOffset;
+  const sibs = [];
+  for (let p = node; p && p.nodeType === 3; p = p.previousSibling) sibs.unshift(p);
+  let text = '';
+  for (const s of sibs) text += (s === node ? s.textContent.slice(0, offset) : s.textContent);
+  const rules = [
+    { re: /!\[([^\]\n]*)\]\(([^)\n]+)\)$/, kind: 'img' },
+    { re: /\[([^\]\n]+)\]\(([^)\n]+)\)$/, kind: 'link' },
+    { re: /\*\*([^*\n]+)\*\*$/, tag: 'strong' },
+    { re: /__([^_\n]+)__$/, tag: 'strong' },
+    { re: /~~([^~\n]+)~~$/, tag: 'del' },
+    { re: /==([^=\n]+)==$/, tag: 'mark' },
+    { re: /\+\+([^+\n]+)\+\+$/, tag: 'u' },
+    { re: /`([^`\n]+)`$/, tag: 'code' },
+    { re: /\$([^$\n]+)\$$/, kind: 'math' },
+    { re: /\^([^\^\n]+)\^$/, tag: 'sup' },
+    { re: /(?<!\*)\*([^*\n]+)\*(?!\*)$/, tag: 'em' },
+    { re: /(?<!_)_([^_\n]+)_(?!_)$/, tag: 'em' },
+    { re: /(?<!~)~([^~\n]+)~(?!~)$/, tag: 'sub' },
+  ];
+  for (const rule of rules) {
+    const m = rule.re.exec(text);
+    if (!m) continue;
+    const start = text.length - m[0].length;
+    let acc = 0;
+    let startNode = node;
+    let startOff = 0;
+    for (const s of sibs) {
+      const len = s === node ? offset : s.textContent.length;
+      if (start <= acc + len) { startNode = s; startOff = start - acc; break; }
+      acc += len;
+    }
+    const range = document.createRange();
+    range.setStart(startNode, startOff);
+    range.setEnd(node, offset);
+    let el;
+    if (rule.kind === 'img') {
+      el = document.createElement('img');
+      el.setAttribute('alt', m[1]);
+      el.setAttribute('src', m[2]);
+    } else if (rule.kind === 'link') {
+      el = document.createElement('a');
+      el.textContent = m[1];
+      el.setAttribute('href', m[2]);
+      el.title = '点击编辑链接';
+    } else if (rule.kind === 'math') {
+      const tmp = document.createElement('span');
+      tmp.innerHTML = katex.renderToString(m[1], { throwOnError: false, displayMode: false });
+      el = tmp.firstChild;
+      el.dataset.tex = m[1];
+      el.contentEditable = 'false';
+    } else {
+      el = document.createElement(rule.tag);
+      el.textContent = m[1];
+    }
+    range.deleteContents();
+    range.insertNode(el);
+    if (rule.kind === 'img') fixImages();
+    let anchor = el.nextSibling;
+    if (!anchor || anchor.nodeType !== 3) { anchor = document.createTextNode(''); el.after(anchor); }
+    if (!anchor.textContent) anchor.textContent = '\u200B';
+    const after = document.createRange();
+    after.setStart(anchor, anchor.textContent.length);
+    after.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(after);
+    return;
+  }
+}
+
 function readSmartKey(e) {
   if (state.edit || state.editing || e.ctrlKey || e.metaKey || e.altKey) return false;
   const sel = document.getSelection();
   if (!sel.rangeCount) return false;
   const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
   const li = node?.closest('li');
-  if (!li || !contentEl.contains(li)) return false;
 
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    if (!li.textContent.trim() && !li.querySelector('ul, ol')) {
-      const list = li.parentElement;
-      const replacement = document.createElement('p');
-      replacement.dataset.blk = list.dataset.blk;
-      replacement.dataset.src = list.dataset.src;
-      list.replaceWith(replacement);
-      placeCaret(replacement, false);
-    } else {
-      const next = document.createElement('li');
-      const checkbox = li.querySelector('input.task-list-item-checkbox');
-      if (checkbox) {
-        const box = document.createElement('input');
-        box.type = 'checkbox';
-        box.className = checkbox.className;
-        box.disabled = false;
-        next.append(box);
-      }
-      li.after(next);
-      placeCaret(next, false);
+  if (e.key === 'Backspace' && !e.shiftKey && sel.isCollapsed && node) {
+    const range = sel.getRangeAt(0);
+    const atStart = (el) => {
+      const pre = document.createRange();
+      pre.selectNodeContents(el);
+      pre.setEnd(range.startContainer, range.startOffset);
+      return pre.toString().length === 0;
+    };
+    const h = node.closest('h1, h2, h3, h4, h5, h6');
+    if (h && h.parentElement === contentEl && atStart(h)) {
+      e.preventDefault();
+      const p = document.createElement('p');
+      p.dataset.blk = h.dataset.blk;
+      while (h.firstChild) p.append(h.firstChild);
+      h.replaceWith(p);
+      placeCaret(p, false);
+      notifyContentInput('deleteContentBackward');
+      return true;
     }
-    notifyContentInput('insertLineBreak');
-    return true;
+    if (li && contentEl.contains(li) && atStart(li)) {
+      const list = li.parentElement;
+      const outerLi = list.parentElement?.closest('li');
+      if (outerLi) {
+        e.preventDefault();
+        outerLi.after(li);
+        if (!list.children.length) list.remove();
+        placeCaret(li, false);
+        notifyContentInput('deleteContentBackward');
+        return true;
+      }
+      if (!li.previousElementSibling) {
+        e.preventDefault();
+        const p = document.createElement('p');
+        const nested = [];
+        [...li.childNodes].forEach((n) => {
+          if (n.nodeType === 1 && (n.tagName === 'UL' || n.tagName === 'OL')) nested.push(n);
+          else if (!(n.nodeType === 1 && n.tagName === 'INPUT')) p.append(n);
+        });
+        list.before(p);
+        nested.forEach((nl) => p.after(nl));
+        li.remove();
+        if (!list.children.length) list.remove();
+        placeCaret(p, false);
+        notifyContentInput('deleteContentBackward');
+        return true;
+      }
+    }
   }
 
-  if (e.key === 'Tab') {
-    e.preventDefault();
-    const list = li.parentElement;
-    if (e.shiftKey) {
-      const outer = list.parentElement?.closest('li');
-      if (outer) {
-        list.after(li);
-      } else if (li.firstChild?.nodeType === 3) {
-        li.firstChild.textContent = li.firstChild.textContent.replace(/^( {1,2}|\t)/, '');
-      }
-    } else {
-      const previous = li.previousElementSibling;
-      if (previous?.tagName === 'LI') {
-        let nested = [...previous.children].find((el) => el.tagName === 'UL' || el.tagName === 'OL');
-        if (!nested) {
-          nested = document.createElement(list.tagName === 'OL' ? 'ol' : 'ul');
-          previous.append(nested);
+  if (li && contentEl.contains(li)) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const range = sel.getRangeAt(0);
+      if (!li.textContent.trim() && !li.querySelector('ul, ol')) {
+        const list = li.parentElement;
+        const replacement = document.createElement('p');
+        replacement.dataset.blk = list.dataset.blk;
+        replacement.dataset.src = list.dataset.src;
+        list.replaceWith(replacement);
+        placeCaret(replacement, false);
+      } else {
+        const next = document.createElement('li');
+        const checkbox = li.querySelector('input.task-list-item-checkbox');
+        if (checkbox) {
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.className = checkbox.className;
+          box.disabled = false;
+          next.append(box);
         }
-        nested.append(li);
-      } else if (li.firstChild?.nodeType === 3) {
-        li.firstChild.textContent = '  ' + li.firstChild.textContent;
+        const pre = document.createRange();
+        pre.selectNodeContents(li);
+        pre.setEnd(range.startContainer, range.startOffset);
+        if (pre.toString().length === 0) {
+          if (!next.textContent.trim()) next.append(document.createElement('br'));
+          li.before(next);
+          placeCaret(next, false);
+        } else {
+          const tail = document.createRange();
+          tail.selectNodeContents(li);
+          tail.setStart(range.startContainer, range.startOffset);
+          next.append(tail.extractContents());
+          next.querySelectorAll(':scope > ul, :scope > ol').forEach((nl) => li.append(nl));
+          if (!next.textContent.trim()) next.append(document.createElement('br'));
+          li.after(next);
+          placeCaret(next, false);
+        }
       }
+      notifyContentInput('insertLineBreak');
+      return true;
     }
-    notifyContentInput('insertText', '  ');
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const list = li.parentElement;
+      if (e.shiftKey) {
+        const outer = list.parentElement?.closest('li');
+        if (outer) {
+          list.after(li);
+        } else if (li.firstChild?.nodeType === 3) {
+          li.firstChild.textContent = li.firstChild.textContent.replace(/^( {1,2}|\t)/, '');
+        }
+      } else {
+        const previous = li.previousElementSibling;
+        if (previous?.tagName === 'LI') {
+          let nested = [...previous.children].find((el) => el.tagName === 'UL' || el.tagName === 'OL');
+          if (!nested) {
+            nested = document.createElement(list.tagName === 'OL' ? 'ol' : 'ul');
+            previous.append(nested);
+          }
+          nested.append(li);
+        } else if (li.firstChild?.nodeType === 3) {
+          li.firstChild.textContent = '  ' + li.firstChild.textContent;
+        }
+      }
+      notifyContentInput('insertText', '  ');
+      return true;
+    }
+    return false;
+  }
+
+  if (e.key === 'Enter' && !e.shiftKey && !sel.toString()) {
+    const block = node?.closest('p, h1, h2, h3, h4, h5, h6');
+    if (!block || block.parentElement !== contentEl || block.dataset.blk === undefined) return false;
+    const range = sel.getRangeAt(0);
+    if (!range.collapsed) return false;
+    const pre = document.createRange();
+    pre.selectNodeContents(block);
+    pre.setEnd(range.startContainer, range.startOffset);
+    if (pre.toString().length !== 0 || !block.textContent.trim()) return false;
+    e.preventDefault();
+    const p = document.createElement('p');
+    p.dataset.blk = block.dataset.blk;
+    p.append(document.createElement('br'));
+    block.before(p);
+    placeCaret(p, false);
     return true;
   }
   return false;
@@ -3143,7 +3336,10 @@ function bindContent() {
   contentEl.addEventListener('beforeinput', onReadBeforeInput);
   contentEl.addEventListener('paste', onPaste);
   contentEl.addEventListener('input', onContentInput);
-  contentEl.addEventListener('input', () => { nativeUndoOk = true; });
+  contentEl.addEventListener('input', (e) => {
+    if (state.edit || state.editing) return;
+    if (e.inputType === 'insertText' && e.data && /[*_`~=\]+$)^]/.test(e.data)) autoInlineFormat();
+  });
   document.addEventListener('selectionchange', trackSelection);
   bindBlockHover();
   bindBlockDrag();
@@ -3360,6 +3556,7 @@ function renderRecent(recent) {
 
 function toggleEdit(on) {
   if (on && !state.path) { toast('请先打开一个 Markdown 文件'); return; }
+  if (on && !state.edit) flushLive();
   hideFloatBar();
   state.edit = on;
   document.body.classList.toggle('edit-mode', on);
@@ -3736,35 +3933,205 @@ async function insertSnippet(key) {
     onEditorInput();
     return;
   }
-  if (key === 'mark' || key === 'underline' || key === 'sup' || key === 'sub') {
-    const tag = key === 'underline' ? 'U' : key.toUpperCase();
-    const d = key === 'mark' ? '==' : key === 'underline' ? '++' : key === 'sup' ? '^' : '~';
+  const wrapTags = { bold: 'STRONG', italic: 'EM', strike: 'DEL', code: 'CODE', underline: 'U', mark: 'MARK', sup: 'SUP', sub: 'SUB' };
+  if (wrapTags[key]) {
     if (state.edit) {
       pushUndo();
       const s = editor.selectionStart;
       const e = editor.selectionEnd;
-      const inner = editor.value.slice(s, e) || INSERT_DEFS[key].ph;
-      editor.setRangeText(d + inner + d, s, e, 'end');
+      const def = INSERT_DEFS[key];
+      const inner = editor.value.slice(s, e) || def.ph;
+      editor.setRangeText(def.wrap[0] + inner + def.wrap[1], s, e, 'end');
+      editor.setSelectionRange(s + def.wrap[0].length, s + def.wrap[0].length + inner.length);
       editor.focus();
       onEditorInput();
       return;
     }
     await state.renderChain;
+    flushLive();
     const range = getActiveRange();
-    if (!range) { toast('请先选中文字'); return; }
-    let anc = range.commonAncestorContainer;
-    if (anc.nodeType === 3) anc = anc.parentElement;
-    const wrapped = anc.closest(tag.toLowerCase());
-    if (wrapped && wrapped.contains(range.startContainer) && wrapped.contains(range.endContainer)) {
-      wrapped.replaceWith(...wrapped.childNodes);
-    } else {
-      const el = document.createElement(tag);
-      try { range.surroundContents(el); }
-      catch { el.append(range.extractContents()); range.insertNode(el); }
+    if (range && !range.collapsed) {
+      const tag = wrapTags[key];
+      let anc = range.commonAncestorContainer;
+      if (anc.nodeType === 3) anc = anc.parentElement;
+      const wrapped = anc.closest(tag.toLowerCase());
+      if (wrapped && wrapped.contains(range.startContainer) && wrapped.contains(range.endContainer)) {
+        wrapped.replaceWith(...wrapped.childNodes);
+      } else {
+        const el = document.createElement(tag);
+        try { range.surroundContents(el); }
+        catch { el.append(range.extractContents()); range.insertNode(el); }
+      }
+      document.getSelection().removeAllRanges();
+      lastSelSnap = null;
+      commitLive();
+      return;
     }
-    document.getSelection().removeAllRanges();
-    lastSelSnap = null;
+    const sel = document.getSelection();
+    if (!sel.rangeCount || !contentEl.contains(sel.anchorNode)) { toast('请先选中文字或将光标置于正文'); return; }
+    const r = sel.getRangeAt(0);
+    const el = document.createElement(wrapTags[key]);
+    el.textContent = INSERT_DEFS[key].ph;
+    r.insertNode(el);
+    const r2 = document.createRange();
+    r2.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(r2);
     commitLive();
+    return;
+  }
+  if (!state.edit && key === 'link') {
+    await state.renderChain;
+    flushLive();
+    linkFromSelection();
+    return;
+  }
+  if (!state.edit && (/^h[1-6]$/.test(key) || key === 'ul' || key === 'ol' || key === 'task' || key === 'quote')) {
+    await state.renderChain;
+    flushLive();
+    const sel = document.getSelection();
+    const range = getActiveRange();
+    let anchorEl = null;
+    if (range) anchorEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    else if (sel.rangeCount && contentEl.contains(sel.anchorNode)) anchorEl = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+    let block = anchorEl;
+    while (block && block !== contentEl && block.parentElement !== contentEl) block = block.parentElement;
+    if (!block || block === contentEl || block.dataset.blk === undefined) { toast('请先将光标置于正文段落'); return; }
+    const li = anchorEl.closest('li');
+    const hm = /^h([1-6])$/.exec(key);
+    const inlineOnly = (n) => !(n.nodeType === 1 && (n.tagName === 'UL' || n.tagName === 'OL' || n.tagName === 'INPUT'));
+
+    if (hm) {
+      const h = document.createElement('h' + hm[1]);
+      if (li && contentEl.contains(li)) {
+        const list = li.parentElement;
+        [...li.childNodes].forEach((n) => { if (inlineOnly(n)) h.append(n); });
+        const afterList = document.createElement(list.tagName);
+        while (li.nextElementSibling) afterList.append(li.nextElementSibling);
+        li.remove();
+        list.after(h);
+        if (afterList.children.length) h.after(afterList);
+        if (!list.children.length) list.remove();
+      } else if (/^(P|H[1-6])$/.test(block.tagName)) {
+        h.dataset.blk = block.dataset.blk;
+        while (block.firstChild) h.append(block.firstChild);
+        block.replaceWith(h);
+      } else { toast('该块暂不支持转为标题'); return; }
+      placeCaret(h, true);
+      commitLive();
+      return;
+    }
+
+    if (key === 'quote') {
+      if (block.tagName === 'BLOCKQUOTE') {
+        const frag = document.createDocumentFragment();
+        let first = null;
+        [...block.children].forEach((ch) => {
+          const p = document.createElement('p');
+          while (ch.firstChild) p.append(ch.firstChild);
+          if (!first) first = p;
+          frag.append(p);
+        });
+        block.replaceWith(frag);
+        if (first) placeCaret(first, true);
+      } else if (/^(P|H[1-6])$/.test(block.tagName)) {
+        const bq = document.createElement('blockquote');
+        bq.dataset.blk = block.dataset.blk;
+        const p = document.createElement('p');
+        while (block.firstChild) p.append(block.firstChild);
+        bq.append(p);
+        block.replaceWith(bq);
+        placeCaret(p, true);
+      } else { toast('该块暂不支持转为引用'); return; }
+      commitLive();
+      return;
+    }
+
+    const ordered = key === 'ol';
+    if (block.tagName === 'UL' || block.tagName === 'OL') {
+      const hasTask = !!block.querySelector('input.task-list-item-checkbox');
+      const sameType = (key === 'task' && hasTask) || (key === 'ul' && block.tagName === 'UL' && !hasTask) || (key === 'ol' && block.tagName === 'OL' && !hasTask);
+      if (sameType) {
+        const frag = document.createDocumentFragment();
+        let first = null;
+        [...block.children].forEach((item) => {
+          if (item.tagName !== 'LI') return;
+          const p = document.createElement('p');
+          [...item.childNodes].forEach((n) => { if (inlineOnly(n)) p.append(n); });
+          if (!first) first = p;
+          frag.append(p);
+        });
+        block.replaceWith(frag);
+        if (first) placeCaret(first, true);
+      } else {
+        const newList = document.createElement(ordered ? 'ol' : 'ul');
+        newList.dataset.blk = block.dataset.blk;
+        [...block.children].forEach((item) => {
+          if (item.tagName !== 'LI') return;
+          const newLi = document.createElement('li');
+          if (key === 'task') {
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'task-list-item-checkbox';
+            newLi.append(box);
+          }
+          [...item.childNodes].forEach((n) => { if (n.nodeType !== 1 || n.tagName !== 'INPUT') newLi.append(n); });
+          newList.append(newLi);
+        });
+        block.replaceWith(newList);
+        placeCaret(newList.firstChild, true);
+      }
+      commitLive();
+      return;
+    }
+    if (/^(P|H[1-6])$/.test(block.tagName)) {
+      const list = document.createElement(ordered ? 'ol' : 'ul');
+      list.dataset.blk = block.dataset.blk;
+      const item = document.createElement('li');
+      if (key === 'task') {
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.className = 'task-list-item-checkbox';
+        item.append(box);
+      }
+      while (block.firstChild) item.append(block.firstChild);
+      list.append(item);
+      block.replaceWith(list);
+      placeCaret(item, true);
+      commitLive();
+      return;
+    }
+    toast('该块暂不支持转为列表');
+    return;
+  }
+  if (!state.edit && (key === 'hr' || key === 'codeblock' || key === 'table' || key === 'math' || key === 'mflow' || key === 'mseq' || key === 'mpie')) {
+    await state.renderChain;
+    flushLive();
+    const sel = document.getSelection();
+    const range = getActiveRange();
+    let anchorEl = null;
+    if (range) anchorEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    else if (sel.rangeCount && contentEl.contains(sel.anchorNode)) anchorEl = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+    let block = anchorEl;
+    while (block && block !== contentEl && block.parentElement !== contentEl) block = block.parentElement;
+    const valid = block && block !== contentEl && block.dataset.blk !== undefined;
+    const def = INSERT_DEFS[key];
+    const raw = (def.raw ? def.raw : (def.block || '') + (def.ph || '') + (def.tail || '')).trim();
+    const lines = state.raw.split('\n');
+    const ci = valid ? [...contentEl.children].indexOf(block) : contentEl.children.length - 1;
+    const blk = valid ? state.blocks[Number(block.dataset.blk)] : null;
+    const at = blk ? blk.end : lines.length;
+    pushUndo();
+    state.raw = [...lines.slice(0, at), '', ...raw.split('\n'), '', ...lines.slice(at)].join('\n').replace(/\n{3,}/g, '\n\n');
+    saveCurrent();
+    updateStats();
+    await renderMarkdown(state.raw, { preserve: true });
+    const newEl = contentEl.children[ci + 1];
+    if (newEl) {
+      if (key === 'codeblock') openOverlay(newEl, Number(newEl.dataset.blk));
+      else if (key === 'table') { const cell = newEl.querySelector('td, th'); if (cell) placeCaret(cell, false); }
+      else { const next = contentEl.children[ci + 2]; if (next) placeCaret(next, false); }
+    }
     return;
   }
   if (!state.edit) toggleEdit(true);

@@ -356,7 +356,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   if (devTestMode) win.webContents.setBackgroundThrottling(false);
   win.once('ready-to-show', () => {
-    win.show();
+    if (!devTestMode) win.show();
     applyZoom();
   });
   win.webContents.on('did-finish-load', () => {

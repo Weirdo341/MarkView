@@ -2,7 +2,7 @@
 
 简洁的本地 Markdown 阅读与编辑桌面工具。双击 `.md` 即可安静阅读：大纲导航、三套主题、代码高亮，以及数学公式与流程图等图表；阅读视图像 txt 一样直接编辑、实时自动保存；一键导出 PDF 与整篇长图。完全离线，不上传任何内容。Windows 已完整验证；macOS / Linux 构建与文件关联配置已提供，需在目标系统上构建验证。
 
-当前版本：**v2.3.0 (Date 20261209)**
+当前版本：**v2.3.1 (Date 20261215)**
 
 ## 目录
 
@@ -19,12 +19,12 @@
 
 **下载安装包**（GitHub Releases）：
 
-- 安装版：[MarkView-Setup-2.3.0-20261209.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.3.0-20261209/MarkView-Setup-2.3.0-20261209.exe)
-- 便携版：[MarkView-Portable-2.3.0-20261209.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.3.0-20261209/MarkView-Portable-2.3.0-20261209.exe)
+- 安装版：[MarkView-Setup-2.3.1-20261215.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.3.1-20261215/MarkView-Setup-2.3.1-20261215.exe)
+- 便携版：[MarkView-Portable-2.3.1-20261215.exe](https://github.com/Weirdo341/MarkView/releases/download/v2.3.1-20261215/MarkView-Portable-2.3.1-20261215.exe)
 
-**安装版**：双击 `MarkView-Setup-2.3.0-20261209.exe`，按向导选择安装目录（可创建桌面快捷方式）。安装后在开始菜单或桌面启动 MarkView。
+**安装版**：双击 `MarkView-Setup-2.3.1-20261215.exe`，按向导选择安装目录（可创建桌面快捷方式）。安装后在开始菜单或桌面启动 MarkView。
 
-**便携版**：双击 `MarkView-Portable-2.3.0-20261209.exe` 直接运行，无需安装，可放在 U 盘随身携带。
+**便携版**：双击 `MarkView-Portable-2.3.1-20261215.exe` 直接运行，无需安装，可放在 U 盘随身携带。
 
 **源码运行**（开发者）：需要 Node.js 18+。
 
@@ -125,6 +125,13 @@ node scripts/unassociate.mjs
 - **功能边界在哪？** 有意不做：多窗口标签页。正文 HTML 已改为安全过滤渲染；自定义样式、从右到左排版、中英文界面、版本恢复、Pandoc 导出与外部命令图床上传均已提供。macOS / Linux 已提供构建与关联配置，但尚未在对应主机实测。
 
 ## 8. 更新日志
+
+**v2.3.1 (Date 20261215)**
+
+- 修复：代码块悬停时「复制 / 拖拽 / 删除」三个按钮叠在右上角互相遮挡，改为在代码块标题栏内排成一行，不再压住复制键
+- 修复：先选中文字再按 Ctrl+F 会跳到全文第一个匹配，改为停在选区所在的匹配、视口保持不动；直接输入查找词仍从第一个匹配开始
+- 验证：阅读模式编辑回归 33 项、搜索功能组 11 项、本次修复的几何与行为验收 24 项通过；导出功能组 16 项通过，长图 JPEG 一项为隐藏窗口下的既有环境限制（上一版基线同样失败）
+- 发布：Windows 安装版 / 便携版已打包并上传，打包后基本功能测试通过，本地稳定副本已更新到 2.3.1
 
 **v2.3.0 (Date 20261209)**
 

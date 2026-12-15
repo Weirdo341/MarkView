@@ -1502,7 +1502,7 @@ function collectMatches() {
   }
 }
 
-function setActiveMatch(idx) {
+function setActiveMatch(idx, keepView = false) {
   if (!findMatches.length) {
     findIdx = -1;
     searchCount.textContent = searchInput.value ? '无结果' : '';
@@ -1517,7 +1517,7 @@ function setActiveMatch(idx) {
   searchCount.classList.remove('no-match');
   const rect = findMatches[findIdx].range.getBoundingClientRect();
   const sc = scrollEl.getBoundingClientRect();
-  if (rect.top < sc.top + 40 || rect.bottom > sc.bottom - 40) {
+  if (!keepView && (rect.top < sc.top + 40 || rect.bottom > sc.bottom - 40)) {
     scrollEl.scrollTo({ top: scrollEl.scrollTop + rect.top - sc.top - sc.height / 2, behavior: 'smooth' });
   }
   syncReplaceButtons();
@@ -1542,16 +1542,24 @@ function runFind(opts) {
 
 function openSearch() {
   const sel = document.getSelection();
+  let seedRange = null;
   if (sel.rangeCount && !sel.isCollapsed && contentEl.contains(sel.anchorNode)) {
     const t = sel.toString();
-    if (t && !t.includes('\n') && t.length <= 80) searchInput.value = t;
+    if (t && !t.includes('\n') && t.length <= 80) {
+      searchInput.value = t;
+      seedRange = sel.getRangeAt(0).cloneRange();
+    }
   }
   searchBar.hidden = false;
   searchOpen = true;
   searchInput.focus();
   searchInput.select();
   srcFindPos = 0;
-  if (searchInput.value) runFind({});
+  if (seedRange && !state.edit) {
+    collectMatches();
+    const at = findMatches.findIndex((m) => m.range.compareBoundaryPoints(Range.START_TO_START, seedRange) >= 0);
+    setActiveMatch(at === -1 ? findMatches.length - 1 : at, true);
+  } else if (searchInput.value) runFind({});
   syncReplaceButtons();
 }
 
@@ -2968,7 +2976,7 @@ function openLinkDialog(a, isNew = false) {
 function clearHover() {
   if (!hoverBlk) return;
   hoverBlk.classList.remove('blk-hover');
-  hoverBlk.querySelectorAll(':scope > .blk-delete, :scope > .blk-drag, :scope > .table-cfg-btn').forEach((b) => b.remove());
+  hoverBlk.querySelectorAll('.blk-delete, .blk-drag, .table-cfg-btn').forEach((b) => b.remove());
   hoverBlk = null;
 }
 
@@ -2981,13 +2989,14 @@ function bindBlockHover() {
     if (!blkEl) return;
     hoverBlk = blkEl;
     blkEl.classList.add('blk-hover');
+    const host = blkEl.classList.contains('code-block') ? blkEl.querySelector('.code-head') : blkEl;
     const drag = document.createElement('button');
     drag.className = 'blk-drag';
     drag.textContent = '⋮⋮';
     drag.title = '拖拽调整块顺序';
     drag.draggable = true;
     drag.addEventListener('mousedown', (ev) => ev.stopPropagation());
-    blkEl.append(drag);
+    host.append(drag);
     const btn = document.createElement('button');
     btn.className = 'blk-delete';
     btn.textContent = '删除';
@@ -2999,7 +3008,7 @@ function bindBlockHover() {
       blkEl.remove();
       commitLive();
     });
-    blkEl.append(btn);
+    host.append(btn);
     if (blkEl.classList.contains('table-wrap')) {
       const tbl = blkEl.querySelector('table');
       btn.style.right = Math.max(4, blkEl.clientWidth - tbl.offsetWidth - 4) + 'px';

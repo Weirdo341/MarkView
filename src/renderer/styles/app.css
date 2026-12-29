@@ -119,18 +119,18 @@ body {
 ::selection { background: var(--accent-soft); }
 button { font-family: inherit; }
 
-#app { display: grid; grid-template-rows: auto auto 1fr auto; height: 100vh; }
+#app { display: grid; grid-template-rows: auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); height: 100vh; }
 
 #toolbar {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 8px; min-width: 0;
   height: 46px; padding: 0 10px;
   background: var(--toolbar-bg);
   border-bottom: 1px solid var(--border-soft);
   user-select: none;
 }
-.toolbar-left, .toolbar-right { display: flex; gap: 4px; }
+.toolbar-left, .toolbar-right { display: flex; gap: 4px; flex: none; }
 #file-title {
-  flex: 1; text-align: center; font-size: 13px; color: var(--fg-muted);
+  flex: 1; min-width: 0; text-align: center; font-size: 13px; color: var(--fg-muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px;
 }
 .tool-btn {
@@ -149,13 +149,22 @@ button { font-family: inherit; }
 #main { display: flex; min-height: 0; }
 
 #sidebar {
-  width: 264px; flex: none; overflow: hidden;
+  width: var(--sidebar-w, 264px); flex: none; overflow: hidden; position: relative;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--border-soft);
   display: flex; flex-direction: column;
   transition: margin-left 0.2s ease;
 }
-body.sidebar-hidden #sidebar { margin-left: -264px; }
+body.sidebar-hidden #sidebar { margin-left: calc(-1 * var(--sidebar-w, 264px)); }
+#sidebar-resizer {
+  position: absolute; top: 0; right: 0; width: 6px; height: 100%;
+  cursor: col-resize; z-index: 8; outline: none;
+}
+#sidebar-resizer:hover, #sidebar-resizer:focus-visible, body.resizing-sidebar #sidebar-resizer {
+  background: var(--accent-soft);
+  border-right: 1px solid var(--accent);
+}
+body.resizing-sidebar { cursor: col-resize; user-select: none; }
 body.no-file #sidebar { display: none; }
 .sidebar-head {
   padding: 12px 12px 8px; font-size: 12px; font-weight: 600;
@@ -243,11 +252,17 @@ body.edit-mode #scroll { flex: 1; min-width: 0; }
 #welcome h1 { font-size: 28px; margin: 18px 0 6px; font-weight: 700; }
 .tagline { color: var(--fg-muted); margin: 0 0 28px; }
 .version { color: var(--fg-muted); font-size: 12px; margin: -18px 0 24px; }
+.welcome-actions { display: flex; justify-content: center; align-items: center; gap: 10px; }
 .primary-btn {
   background: var(--accent); color: #fff; border: none;
   padding: 9px 28px; border-radius: 8px; font-size: 14px; cursor: pointer;
 }
 .primary-btn:hover { filter: brightness(1.1); }
+.secondary-btn {
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+  padding: 9px 22px; border-radius: 8px; font-size: 14px; cursor: pointer;
+}
+.secondary-btn:hover { background: var(--bg-hover); border-color: var(--accent); }
 .hint { color: var(--fg-muted); font-size: 12.5px; margin: 14px 0 0; }
 #recent-wrap { margin-top: 36px; text-align: left; }
 .recent-head {
@@ -505,18 +520,6 @@ body.capture-mode #main { display: block; }
 body.capture-mode #scroll { overflow: visible; height: auto; }
 body.capture-mode .markdown-body { padding-bottom: 48px; }
 
-/* ============ KaTeX 字体强制 TrueType 嵌入（避免打印位图化） ============ */
-@font-face { font-family: 'KaTeX_Main'; font-weight: 400; font-style: normal; src: url('katex/dist/fonts/KaTeX_Main-Regular.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Main'; font-weight: 700; font-style: normal; src: url('katex/dist/fonts/KaTeX_Main-Bold.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Main'; font-weight: 400; font-style: italic; src: url('katex/dist/fonts/KaTeX_Main-Italic.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Math'; font-weight: 400; font-style: italic; src: url('katex/dist/fonts/KaTeX_Math-Italic.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Math'; font-weight: 700; font-style: italic; src: url('katex/dist/fonts/KaTeX_Math-BoldItalic.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_AMS'; font-weight: 400; font-style: normal; src: url('katex/dist/fonts/KaTeX_AMS-Regular.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Size1'; font-weight: 400; font-style: normal; src: url('katex/dist/fonts/KaTeX_Size1-Regular.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Size2'; font-weight: 400; font-style: normal; src: url('katex/dist/fonts/KaTeX_Size2-Regular.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Size3'; font-weight: 400; font-style: normal; src: url('katex/dist/fonts/KaTeX_Size3-Regular.ttf') format('truetype'); }
-@font-face { font-family: 'KaTeX_Size4'; font-weight: 400; font-style: normal; src: url('katex/dist/fonts/KaTeX_Size4-Regular.ttf') format('truetype'); }
-
 /* ============ 阅读视图原位编辑 ============ */
 .inline-editing {
   outline: 1px dashed var(--accent);
@@ -562,6 +565,9 @@ textarea.block-overlay {
   padding: 18px 20px; width: 440px;
   display: flex; flex-direction: column; gap: 8px;
 }
+.link-card.table-card { display: flex; flex-direction: column; max-height: 80vh; overflow: hidden; }
+.table-card .table-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 8px; }
+.table-card .link-btns { flex: none; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
 .link-card h3 { margin: 0 0 4px; font-size: 15px; }
 .link-card label { font-size: 12px; color: var(--fg-muted); }
 .link-card input, .link-card select {

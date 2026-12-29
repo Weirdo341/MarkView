@@ -24,6 +24,7 @@ function tText(text) {
 }
 
 const MD_EXTS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.txt']);
+const MD_FILTER = [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt'] }];
 const THEME_BG = { light: '#ffffff', dark: '#191a1d', sepia: '#f6f1e5' };
 
 const rawArgs = process.argv.slice(app.isPackaged ? 1 : 2);
@@ -123,7 +124,7 @@ const DEFAULT_EXPORT_PRESETS = {
   image: { format: 'png', width: 0, quality: 0.92 },
   html: { imageStrategy: 'embed' },
 };
-const config = { theme: 'light', font: 'sans', zoom: 0, sidebar: true, wide: false, spellcheck: false, language: 'auto', direction: 'auto', customCssEnabled: true, snapshotEnabled: true, snapshotMax: 50, snapshotDays: 30, pandocPath: '', imageUploadCommand: '', recent: [], favorites: [], exportPresets: DEFAULT_EXPORT_PRESETS, lastFile: null, window: null };
+const config = { theme: 'light', font: 'sans', zoom: 0, sidebar: true, sidebarWidth: 264, wide: false, spellcheck: false, language: 'auto', direction: 'auto', customCssEnabled: true, snapshotEnabled: true, snapshotMax: 50, snapshotDays: 30, pandocPath: '', imageUploadCommand: '', recent: [], favorites: [], exportPresets: DEFAULT_EXPORT_PRESETS, lastFile: null, window: null };
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
 const customCssPath = () => path.join(app.getPath('userData'), 'custom.css');
 
@@ -230,7 +231,7 @@ async function pandocStatus() {
 ipcMain.handle('pandoc:status', () => pandocStatus());
 ipcMain.handle('pandoc:export', async (e, format) => {
   if (!win || !currentFile) return { canceled: true };
-  const map = { docx: ['docx', 'Word 文档'], odt: ['odt', 'OpenDocument'], rtf: ['rtf', 'RTF'], epub: ['epub', 'Epub'], latex: ['tex', 'LaTeX'] };
+  const map = { docx: ['docx', t('wordDocFilter')], odt: ['odt', 'OpenDocument'], rtf: ['rtf', 'RTF'], epub: ['epub', 'Epub'], latex: ['tex', 'LaTeX'] };
   const spec = map[format];
   if (!spec) return { error: 'Unsupported format' };
   let output = devPandocTarget;
@@ -419,7 +420,17 @@ function buildMenu() {
         { type: 'separator' },
         {
           label: '清空最近打开',
-          click: () => {
+          click: async () => {
+            const res = await dialog.showMessageBox(win, {
+              type: 'question',
+              title: t('clearRecentTitle'),
+              message: t('clearRecentConfirm'),
+              buttons: [t('clear'), t('cancel')],
+              defaultId: 1,
+              cancelId: 1,
+              noLink: true,
+            });
+            if (res.response !== 0) return;
             config.recent = [];
             config.lastFile = null;
             saveConfig();
@@ -429,38 +440,42 @@ function buildMenu() {
         },
       ]
     : [{ label: '（无）', enabled: false }];
+  const hasFile = Boolean(currentFile);
 
   const template = [
     {
       label: '文件',
       submenu: [
+        { label: '新建…', id: 'file-new', accelerator: 'CmdOrCtrl+N', click: () => win?.webContents.send('menu:new') },
         { label: '打开…', accelerator: 'CmdOrCtrl+O', click: () => openDialog() },
         { label: '最近打开', submenu: recentItems },
-        { label: '收藏当前文档', id: 'favorite-current', click: () => win?.webContents.send('menu:favorite') },
-        { label: '打开所在文件夹', id: 'open-containing-folder', click: () => {
+        { label: '收藏当前文档', id: 'favorite-current', enabled: hasFile, click: () => win?.webContents.send('menu:favorite') },
+        { label: '打开所在文件夹', id: 'open-containing-folder', enabled: hasFile, click: () => {
           if (!currentFile) return;
           if (feature6Test) folderOpens.push(currentFile);
           else shell.showItemInFolder(currentFile);
         } },
         { type: 'separator' },
-        { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => win?.webContents.send('menu:save') },
-        { label: '版本历史…', id: 'history-open', click: () => win?.webContents.send('menu:history') },
+        { label: '保存', accelerator: 'CmdOrCtrl+S', enabled: hasFile, click: () => win?.webContents.send('menu:save') },
+        { label: '另存为…', id: 'file-save-as', accelerator: 'CmdOrCtrl+Shift+S', enabled: hasFile, click: () => win?.webContents.send('menu:save-as') },
+        { label: '版本历史…', id: 'history-open', enabled: hasFile, click: () => win?.webContents.send('menu:history') },
         { label: '自动快照', id: 'snapshot-toggle', type: 'checkbox', checked: config.snapshotEnabled !== false, click: (mi) => { config.snapshotEnabled = mi.checked; saveConfig(); } },
         { type: 'separator' },
-        { label: '导出为 PDF…', accelerator: 'CmdOrCtrl+P', click: () => win?.webContents.send('pdf:prepare') },
-        { label: '导出为长图…', accelerator: 'CmdOrCtrl+Shift+E', click: () => win?.webContents.send('image:prepare') },
-        { label: '导出为 HTML…', accelerator: 'CmdOrCtrl+Shift+H', click: () => win?.webContents.send('html:prepare') },
-        { label: '导出 HTML（无样式）…', click: () => win?.webContents.send('html:prepare-bare') },
-        { label: '导出设置…', id: 'export-settings', click: () => win?.webContents.send('menu:export-settings') },
-        { label: '批量导出…', id: 'batch-export', click: () => win?.webContents.send('menu:batch-export') },
+        { label: '导出为 PDF…', accelerator: 'CmdOrCtrl+P', enabled: hasFile, click: () => win?.webContents.send('pdf:prepare') },
+        { label: '导出为长图…', accelerator: 'CmdOrCtrl+Shift+E', enabled: hasFile, click: () => win?.webContents.send('image:prepare') },
+        { label: '导出为 HTML…', accelerator: 'CmdOrCtrl+Shift+H', enabled: hasFile, click: () => win?.webContents.send('html:prepare') },
+        { label: '导出 HTML（无样式）…', enabled: hasFile, click: () => win?.webContents.send('html:prepare-bare') },
+        { label: '导出设置…', id: 'export-settings', enabled: hasFile, click: () => win?.webContents.send('menu:export-settings') },
+        { label: '批量导出…', id: 'batch-export', enabled: hasFile, click: () => win?.webContents.send('menu:batch-export') },
         {
           label: 'Pandoc 导出',
+          enabled: hasFile,
           submenu: [
-            { label: 'Word (.docx)', id: 'pandoc-docx', click: () => win?.webContents.send('pandoc:export', 'docx') },
-            { label: 'OpenDocument (.odt)', id: 'pandoc-odt', click: () => win?.webContents.send('pandoc:export', 'odt') },
-            { label: 'RTF (.rtf)', id: 'pandoc-rtf', click: () => win?.webContents.send('pandoc:export', 'rtf') },
-            { label: 'Epub (.epub)', id: 'pandoc-epub', click: () => win?.webContents.send('pandoc:export', 'epub') },
-            { label: 'LaTeX (.tex)', id: 'pandoc-latex', click: () => win?.webContents.send('pandoc:export', 'latex') },
+            { label: 'Word (.docx)', id: 'pandoc-docx', enabled: hasFile, click: () => win?.webContents.send('pandoc:export', 'docx') },
+            { label: 'OpenDocument (.odt)', id: 'pandoc-odt', enabled: hasFile, click: () => win?.webContents.send('pandoc:export', 'odt') },
+            { label: 'RTF (.rtf)', id: 'pandoc-rtf', enabled: hasFile, click: () => win?.webContents.send('pandoc:export', 'rtf') },
+            { label: 'Epub (.epub)', id: 'pandoc-epub', enabled: hasFile, click: () => win?.webContents.send('pandoc:export', 'epub') },
+            { label: 'LaTeX (.tex)', id: 'pandoc-latex', enabled: hasFile, click: () => win?.webContents.send('pandoc:export', 'latex') },
           ],
         },
         {
@@ -481,7 +496,9 @@ function buildMenu() {
         { type: 'separator' },
         { label: '查找…', accelerator: 'CmdOrCtrl+F', click: () => win?.webContents.send('menu:find') },
         { type: 'separator' },
+        { label: '剪切', role: 'cut' },
         { label: '复制', role: 'copy' },
+        { label: '粘贴', role: 'paste' },
         { label: '复制为 Markdown', click: () => win?.webContents.send('menu:copy-md') },
         { label: '复制为 HTML', click: () => win?.webContents.send('menu:copy-html') },
         { label: '全选', role: 'selectAll' },
@@ -634,10 +651,10 @@ function buildMenu() {
           click: () =>
             dialog.showMessageBox(win, {
               type: 'info',
-              title: '关于 MarkView',
+              title: t('aboutTitle'),
               message: APP_VERSION_DISPLAY,
-              detail: '简洁的本地 Markdown 阅读与编辑工具。\n支持大纲导航、主题切换、代码高亮、数学公式、图表与 PDF 导出。',
-              buttons: ['好'],
+              detail: t('aboutDetail'),
+              buttons: [t('okButton')],
             }),
         },
       ],
@@ -655,11 +672,11 @@ function buildMenu() {
 
 async function openDialog() {
   const res = await dialog.showOpenDialog(win, {
-    title: '打开 Markdown 文件',
+    title: t('openDialogTitle'),
     properties: ['openFile'],
     filters: [
-      { name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt'] },
-      { name: '所有文件', extensions: ['*'] },
+      ...MD_FILTER,
+      { name: t('allFilesFilter'), extensions: ['*'] },
     ],
   });
   if (!res.canceled && res.filePaths[0]) openPath(res.filePaths[0]);
@@ -672,7 +689,7 @@ async function openPath(p, options = {}) {
   try {
     content = await fs.promises.readFile(p, 'utf8');
   } catch (err) {
-    dialog.showErrorBox('无法打开文件', `${p}\n\n${err.message}`);
+    dialog.showErrorBox(t('openFileErrorTitle'), `${p}\n\n${err.message}`);
     return;
   }
   currentFile = p;
@@ -814,6 +831,31 @@ const SEARCH_SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'package', '.r
 const searchJobs = new Map();
 let searchJobSeq = 0;
 
+function plainPreview(line) {
+  return String(line || '')
+    .replace(/^\s{0,3}#{1,6}\s+/, '')
+    .replace(/^\s{0,3}>\s?/, '')
+    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '')
+    .replace(/^\s*[-*+]\s+/, '')
+    .replace(/^\s*\d+[.)]\s+/, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\{\#[0-9a-fA-F]{3,8}\}\(([^)]*)\)/g, '$1')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, '$1$2')
+    .replace(/~~(.*?)~~/g, '$1')
+    .replace(/==(.*?)==/g, '$1')
+    .replace(/\+\+(.*?)\+\+/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .replace(/\s*\|\s*/g, ' · ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function searchMarkdownFile(full, query, root, results, budget, job) {
   if (job?.cancelled || results.length >= 200 || budget.files >= 2000) return;
   if (!MD_EXTS.has(path.extname(full).toLowerCase())) return;
@@ -831,7 +873,7 @@ async function searchMarkdownFile(full, query, root, results, budget, job) {
     for (let i = 0; i < lines.length && results.length < 200; i++) {
       const at = lines[i].toLowerCase().indexOf(query.toLowerCase());
       if (at < 0) continue;
-      results.push({ path: full, name, line: i + 1, preview: lines[i].trim().slice(0, 180), kind: 'content' });
+      results.push({ path: full, name, line: i + 1, preview: plainPreview(lines[i]).slice(0, 180), kind: 'content' });
       if (results.filter((x) => x.path === full && x.kind === 'content').length >= 5) break;
     }
   } catch {}
@@ -919,6 +961,7 @@ ipcMain.handle('config:set', (e, patch) => {
     }
     if (patch.direction !== undefined) sendDirection();
     if (patch.customCssEnabled !== undefined) sendCustomCss();
+    if (patch.wide !== undefined || patch.focusMode !== undefined || patch.typewriterMode !== undefined) buildMenu();
     if (patch.recent || patch.lastFile !== undefined) buildMenu();
   }
   return config;
@@ -928,9 +971,9 @@ ipcMain.handle('app:version', () => APP_VERSION_DISPLAY);
 ipcMain.handle('app:locale', () => currentLanguage);
 ipcMain.handle('dialog:image', async () => {
   const res = await dialog.showOpenDialog(win, {
-    title: '选择图片',
+    title: t('selectImageTitle'),
     properties: ['openFile'],
-    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp'] }],
+    filters: [{ name: t('imageFilterName'), extensions: ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp'] }],
   });
   return res.canceled ? null : res.filePaths[0];
 });
@@ -975,14 +1018,79 @@ ipcMain.handle('image:upload', async (e, file) => {
     });
   });
 });
-ipcMain.handle('file:save', async (e, content) => {
-  if (!currentFile || typeof content !== 'string') return { saved: false };
+async function writeCurrentFile(content) {
   let previous = null;
   try { previous = await fs.promises.readFile(currentFile, 'utf8'); } catch {}
   if (previous !== null && previous !== content) await captureSnapshot(currentFile, previous);
   await writeAtomic(currentFile, content);
   selfWrite = content;
+}
+ipcMain.handle('file:save', async (e, content) => {
+  if (!currentFile || typeof content !== 'string') return { saved: false };
+  await writeCurrentFile(content);
   return { saved: true };
+});
+ipcMain.on('file:save-sync', (e, content) => {
+  if (!currentFile || typeof content !== 'string') { e.returnValue = { saved: false }; return; }
+  try {
+    fs.writeFileSync(currentFile, content, 'utf8');
+    selfWrite = content;
+    e.returnValue = { saved: true };
+  } catch (err) {
+    e.returnValue = { saved: false, error: String(err && err.message || err) };
+  }
+});
+ipcMain.handle('file:new', async () => {
+  if (!win) return { canceled: true };
+  const baseDir = currentFile ? path.dirname(currentFile) : (config.lastFile ? path.dirname(config.lastFile) : app.getPath('documents'));
+  const res = await dialog.showSaveDialog(win, {
+    title: t('newFileTitle'),
+    defaultPath: path.join(baseDir, t('untitledName')),
+    filters: MD_FILTER,
+  });
+  if (res.canceled || !res.filePath) return { canceled: true };
+  const target = path.resolve(res.filePath);
+  if (fs.existsSync(target)) return { error: 'exists' };
+  try {
+    await writeAtomic(target, '');
+  } catch (err) {
+    return { error: String(err && err.message || err) };
+  }
+  await openPath(target);
+  return { saved: true, path: target };
+});
+ipcMain.handle('file:save-as', async (e, content) => {
+  if (!currentFile || typeof content !== 'string') return { saved: false };
+  const res = await dialog.showSaveDialog(win, {
+    title: t('saveAsTitle'),
+    defaultPath: currentFile,
+    filters: MD_FILTER,
+  });
+  if (res.canceled || !res.filePath) return { canceled: true };
+  const target = path.resolve(res.filePath);
+  if (target.toLowerCase() === currentFile.toLowerCase()) {
+    await writeCurrentFile(content);
+    return { saved: true, path: target, same: true };
+  }
+  try {
+    await writeAtomic(target, content);
+  } catch (err) {
+    return { saved: false, error: String(err && err.message || err) };
+  }
+  await openPath(target);
+  return { saved: true, path: target };
+});
+ipcMain.handle('dialog:confirm', async (e, opts = {}) => {
+  const res = await dialog.showMessageBox(win, {
+    type: 'question',
+    title: String(opts.title || ''),
+    message: String(opts.message || ''),
+    buttons: Array.isArray(opts.buttons) && opts.buttons.length ? opts.buttons.map(String) : ['OK', 'Cancel'],
+    defaultId: typeof opts.defaultId === 'number' ? opts.defaultId : 1,
+    cancelId: typeof opts.cancelId === 'number' ? opts.cancelId : 1,
+    noLink: true,
+  });
+  return res.response === 0;
 });
 ipcMain.on('edit:changed', (e, on) => {
   editMode = Boolean(on);
@@ -1020,9 +1128,9 @@ ipcMain.handle('pdf:export', async (e, options = {}) => {
   }
   const defaultName = path.basename(currentFile, path.extname(currentFile)) + '.pdf';
   const res = await dialog.showSaveDialog(win, {
-    title: '导出 PDF',
+    title: t('exportPdfTitle'),
     defaultPath: path.join(path.dirname(currentFile), defaultName),
-    filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    filters: [{ name: t('pdfDocFilter'), extensions: ['pdf'] }],
   });
   if (res.canceled || !res.filePath) return { canceled: true };
   await fs.promises.writeFile(res.filePath, data);
@@ -1070,9 +1178,9 @@ ipcMain.handle('image:export', async (e, dims = {}) => {
       const ext = format === 'jpeg' ? 'jpg' : 'png';
       const defaultName = path.basename(currentFile, path.extname(currentFile)) + '.' + ext;
       const res = await dialog.showSaveDialog(win, {
-        title: '导出图片',
+        title: t('exportImageTitle'),
         defaultPath: path.join(path.dirname(currentFile), defaultName),
-        filters: [{ name: format === 'jpeg' ? 'JPEG 图片' : 'PNG 图片', extensions: [ext] }],
+        filters: [{ name: format === 'jpeg' ? t('jpegFilter') : t('pngFilter'), extensions: [ext] }],
       });
       if (res.canceled || !res.filePath) return { canceled: true };
       target = res.filePath;
@@ -1128,9 +1236,9 @@ ipcMain.handle('html:export', async (e, html, options = {}) => {
   }
   const defaultName = path.basename(currentFile, path.extname(currentFile)) + '.html';
   const res = await dialog.showSaveDialog(win, {
-    title: '导出 HTML',
+    title: t('exportHtmlTitle'),
     defaultPath: path.join(path.dirname(currentFile), defaultName),
-    filters: [{ name: 'HTML 文档', extensions: ['html'] }],
+    filters: [{ name: t('htmlDocFilter'), extensions: ['html'] }],
   });
   if (res.canceled || !res.filePath) return { canceled: true };
   await fs.promises.writeFile(res.filePath, html, 'utf8');

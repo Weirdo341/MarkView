@@ -54,6 +54,7 @@ const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp'];
 const THEMES = ['light', 'dark', 'sepia'];
 const UI_SKIP_SELECTOR = '#content, #editor, .article-row, .search-result, #toc, #file-tree, #recent-list, #favorite-list, .search-group-title, .history-preview';
 const MERMAID_THEME = { light: 'default', dark: 'dark', sepia: 'neutral' };
+const DEFAULT_SIDEBAR_W = 264;
 
 let currentLanguage = 'zh-CN';
 let translatingUi = false;
@@ -129,9 +130,12 @@ function applyLanguage(lang) {
   translatingUi = true;
   translateUi(document.body);
   translatingUi = false;
+  INSERT_DEFS = buildInsertDefs();
   if (typeof updateStats === 'function') updateStats();
   if (typeof updateSaveStatus === 'function') updateSaveStatus();
   if (typeof updateThemeTooltip === 'function') updateThemeTooltip();
+  const emptyNote = contentEl.querySelector('.empty-note');
+  if (emptyNote) emptyNote.textContent = t('emptyFile');
   contentEl.querySelectorAll('.copy-btn').forEach((b) => { b.textContent = t('copy'); });
   contentEl.querySelectorAll('.blk-delete').forEach((b) => { b.textContent = t('delete'); b.title = t('deleteBlockTip'); });
   contentEl.querySelectorAll('.blk-drag').forEach((b) => { b.title = t('dragBlock'); });
@@ -420,11 +424,11 @@ const editor = $('#editor');
 
 const state = {
   path: null, dir: null, name: null,
-  theme: 'light', font: 'sans', zoom: 0, sidebar: true,
+  theme: 'light', font: 'sans', zoom: 0, sidebar: true, sidebarWidth: DEFAULT_SIDEBAR_W,
   edit: false, raw: '', lastSave: null, wide: false, renderChain: Promise.resolve(), gaps: [], pendingMutation: false,
   editing: null, blocks: [],
   headings: [], mermaidBlocks: [],
-  focusMode: false, typewriterMode: false, focusBlk: null, twBlk: null,
+  focusMode: false, typewriterMode: false, focusBlk: null, twBlk: null, externalNoticeAt: 0,
   typography: { size: 17, lineHeight: 1.8, paraSpace: 1 },
   favorites: [],
   exportPresets: {
@@ -465,7 +469,7 @@ async function doRender(text, { preserve = false } = {}) {
   const max = scrollEl.scrollHeight - scrollEl.clientHeight;
   const ratio = preserve && max > 0 ? scrollEl.scrollTop / max : 0;
 
-  contentEl.innerHTML = text.trim() ? md.render(text) : '<p class="empty-note">（空文件）</p>';
+  contentEl.innerHTML = text.trim() ? md.render(text) : '<p class="empty-note">' + md.utils.escapeHtml(t('emptyFile')) + '</p>';
   fixImages();
   wrapTables();
   enhanceCodeBlocks();
@@ -803,7 +807,9 @@ function updateStats() {
 
 function updateThemeTooltip() {
   const names = { light: t('themeNameLight'), dark: t('themeNameDark'), sepia: t('themeNameSepia') };
-  $('#btn-theme').title = tf('themeTip', { name: names[state.theme] || state.theme });
+  const tip = tf('themeTip', { name: names[state.theme] || state.theme });
+  $('#btn-theme').title = tip;
+  $('#btn-theme').setAttribute('aria-label', tip);
 }
 function applyTheme(theme, persist) {
   state.theme = theme;
@@ -932,7 +938,7 @@ async function openIntegrationSettings() {
   const card = document.createElement('div');
   card.className = 'link-card';
   const title = document.createElement('h3');
-  title.textContent = t('integrationSettings');
+  title.textContent = t('integrationSettingsTitle');
   const l1 = document.createElement('label');
   l1.textContent = t('pandocPath');
   const p1 = document.createElement('input');
@@ -1183,6 +1189,41 @@ function applySidebar(show, persist) {
   document.body.classList.toggle('sidebar-hidden', !show);
   $('#sidebar').inert = !show;
   if (persist) api.setConfig({ sidebar: show });
+}
+
+function applySidebarWidth(w, persist = false) {
+  const width = Math.min(480, Math.max(180, Math.round(Number(w) || DEFAULT_SIDEBAR_W)));
+  state.sidebarWidth = width;
+  document.documentElement.style.setProperty('--sidebar-w', width + 'px');
+  if (persist) api.setConfig({ sidebarWidth: width });
+}
+
+function bindSidebarResizer() {
+  const rz = $('#sidebar-resizer');
+  if (!rz) return;
+  let startX = 0, startW = DEFAULT_SIDEBAR_W;
+  rz.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !state.path || !state.sidebar) return;
+    e.preventDefault();
+    startX = e.clientX;
+    startW = state.sidebarWidth || DEFAULT_SIDEBAR_W;
+    document.body.classList.add('resizing-sidebar');
+    const move = (ev) => applySidebarWidth(startW + ev.clientX - startX, false);
+    const up = () => {
+      document.body.classList.remove('resizing-sidebar');
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      applySidebarWidth(state.sidebarWidth, true);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+  rz.addEventListener('dblclick', () => applySidebarWidth(DEFAULT_SIDEBAR_W, true));
+  rz.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    applySidebarWidth((state.sidebarWidth || DEFAULT_SIDEBAR_W) + (e.key === 'ArrowLeft' ? -16 : 16), true);
+  });
 }
 
 function applySpellcheck(on) {
@@ -1523,7 +1564,7 @@ function collectMatches() {
 function setActiveMatch(idx, keepView = false) {
   if (!findMatches.length) {
     findIdx = -1;
-    searchCount.textContent = searchInput.value ? '无结果' : '';
+    searchCount.textContent = searchInput.value ? t('noMatches') : '';
     searchCount.classList.toggle('no-match', Boolean(searchInput.value));
     syncReplaceButtons();
     return;
@@ -1547,7 +1588,7 @@ function refreshFind() {
 }
 
 function syncReplaceButtons() {
-  const dis = !searchInput.value || searchCount.textContent === '' || searchCount.textContent === '无结果';
+  const dis = !searchInput.value || searchCount.textContent === '' || searchCount.textContent === t('noMatches');
   $('#btn-replace').disabled = dis;
   $('#btn-replace-all').disabled = dis;
 }
@@ -1636,7 +1677,7 @@ function replaceCurrent() {
   if (state.edit) {
     let at = matchIndexOf(editor.value, q, srcFindPos);
     if (at === -1) at = matchIndexOf(editor.value, q, 0);
-    if (at === -1) { toast('无匹配可替换'); return; }
+    if (at === -1) { toast(t('noReplace')); return; }
     pushUndo();
     editor.setRangeText(repl, at, at + q.length, 'end');
     srcFindPos = at + repl.length;
@@ -1644,11 +1685,11 @@ function replaceCurrent() {
     onEditorInput();
     return;
   }
-  if (!findMatches.length) { toast('无匹配可替换'); return; }
+  if (!findMatches.length) { toast(t('noReplace')); return; }
   const m = findMatches[findIdx];
   pushUndo();
   if (m.node.parentElement.closest('pre')) {
-    if (!replaceInRawBlock(m, repl)) { toast('无匹配可替换'); return; }
+    if (!replaceInRawBlock(m, repl)) { toast(t('noReplace')); return; }
     saveCurrent();
     renderMarkdown(state.raw, { preserve: true });
   } else {
@@ -1661,7 +1702,7 @@ function replaceCurrent() {
   }
   state.pendingMutation = false;
   refreshFind();
-  toast('已替换 1 处');
+  toast(t('replacedOne'));
 }
 
 function replaceAll() {
@@ -1670,15 +1711,15 @@ function replaceAll() {
   const repl = replaceInput.value;
   if (state.edit) {
     const n = countOccurrences(editor.value, q);
-    if (!n) { toast('无匹配可替换'); return; }
+    if (!n) { toast(t('noReplace')); return; }
     pushUndo();
     editor.value = replaceAllInText(editor.value, q, repl);
     srcFindPos = 0;
     onEditorInput();
-    toast(`已替换 ${n} 处`);
+    toast(tf('replacedCount', { count: n }));
     return;
   }
-  if (!findMatches.length) { toast('无匹配可替换'); return; }
+  if (!findMatches.length) { toast(t('noReplace')); return; }
   const n = findMatches.length;
   pushUndo();
   const byNode = new Map();
@@ -1709,7 +1750,7 @@ function replaceAll() {
   updateStats();
   renderMarkdown(state.raw, { preserve: true });
   state.pendingMutation = false;
-  toast(`已替换 ${n} 处`);
+  toast(tf('replacedCount', { count: n }));
 }
 
 function bindSearch() {
@@ -1991,13 +2032,13 @@ function openTableDialog(wrap) {
   const modal = document.createElement('div');
   modal.className = 'link-modal';
   const card = document.createElement('div');
-  card.className = 'link-card';
+  card.className = 'link-card table-card';
   card.style.width = '520px';
-  card.style.maxHeight = '80vh';
-  card.style.overflowY = 'auto';
+  const scroll = document.createElement('div');
+  scroll.className = 'table-scroll';
   const title = document.createElement('h3');
   title.textContent = t('tableConfig');
-  card.append(title);
+  scroll.append(title);
   const colInputs = [];
   for (let i = 0; i < colCount; i++) {
     const row = document.createElement('div');
@@ -2023,7 +2064,7 @@ function openTableDialog(wrap) {
     }
     al.value = (cfg.cols && cfg.cols[i] && cfg.cols[i].align) || '';
     row.append(lab, w, al);
-    card.append(row);
+    scroll.append(row);
     colInputs.push({ w, al });
   }
   const rowInputs = [];
@@ -2042,14 +2083,14 @@ function openTableDialog(wrap) {
     h.style.width = '90px';
     h.value = (cfg.rows && cfg.rows[i] && cfg.rows[i].h) || '';
     row.append(lab, h);
-    card.append(row);
+    scroll.append(row);
     rowInputs.push(h);
   });
   const hint = document.createElement('div');
   hint.className = 'link-err';
   hint.style.color = 'var(--fg-muted)';
   hint.textContent = t('tableHint');
-  card.append(hint);
+  scroll.append(hint);
   const btns = document.createElement('div');
   btns.className = 'link-btns';
   const cancel = document.createElement('button');
@@ -2072,7 +2113,7 @@ function openTableDialog(wrap) {
   });
   cancel.addEventListener('click', closeLinkModal);
   btns.append(cancel, apply);
-  card.append(btns);
+  card.append(scroll, btns);
   modal.append(card);
   modal.addEventListener('mousedown', (ev) => { if (ev.target === modal) closeLinkModal(); });
   card.addEventListener('keydown', (ev) => {
@@ -2319,6 +2360,7 @@ function bindContextMenu() {
     const selected = hasContentSelection();
     const a = e.target.closest('a');
     const img = e.target.closest('img');
+    const inCode = Boolean(e.target.closest('.code-block'));
     const items = [];
     if (a) {
       const href = a.getAttribute('href') || '';
@@ -2359,7 +2401,7 @@ function bindContextMenu() {
     items.push({ label: t('copy'), hint: 'Ctrl+C', disabled: !selected, run: contextCopy });
     items.push({ label: t('paste'), hint: 'Ctrl+V', run: contextPaste });
     items.push({ label: t('selectAll'), hint: 'Ctrl+A', run: contextSelectAll });
-    if (!a && !img) {
+    if (!a && !img && !inCode) {
       items.push(null);
       items.push({ label: t('contextBold'), hint: 'Ctrl+B', run: () => insertSnippet('bold') });
       items.push({ label: t('contextItalic'), hint: 'Ctrl+I', run: () => insertSnippet('italic') });
@@ -2385,6 +2427,44 @@ function bindContextMenu() {
   });
   scrollEl.addEventListener('scroll', closeContextMenu, { passive: true });
   window.addEventListener('resize', closeContextMenu);
+}
+
+function bindInputContextMenu() {
+  document.addEventListener('contextmenu', (e) => {
+    const el = e.target.closest && e.target.closest('input, textarea');
+    if (!el || el.id === 'editor') return;
+    if (el.closest('#content') && !el.classList.contains('block-overlay')) return;
+    if (el.disabled || el.readOnly) return;
+    if (el.type && /^(range|checkbox|radio|file|color|button|submit)$/i.test(el.type)) return;
+    e.preventDefault();
+    const getSel = () => { try { return el.value.slice(el.selectionStart, el.selectionEnd); } catch { return ''; } };
+    const hasSel = () => { try { return el.selectionEnd > el.selectionStart; } catch { return false; } };
+    const fireInput = (inputType, data) => {
+      try { el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data: data || null })); }
+      catch { el.dispatchEvent(new Event('input', { bubbles: true })); }
+    };
+    const items = [
+      { label: t('cut'), hint: 'Ctrl+X', disabled: !hasSel(), run: async () => {
+        const txt = getSel();
+        if (!txt) return;
+        const ok = await copyToClipboard(txt);
+        if (!ok) return;
+        el.focus();
+        try { el.setRangeText('', el.selectionStart, el.selectionEnd, 'end'); } catch {}
+        fireInput('deleteByCut');
+      } },
+      { label: t('copy'), hint: 'Ctrl+C', disabled: !hasSel(), run: () => copyToClipboard(getSel()) },
+      { label: t('paste'), hint: 'Ctrl+V', run: async () => {
+        const text = await api.readClipboard();
+        if (!text) return;
+        el.focus();
+        try { el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end'); } catch { el.value += text; }
+        fireInput('insertText', text);
+      } },
+      { label: t('selectAll'), hint: 'Ctrl+A', run: () => { el.focus(); try { el.select(); } catch {} } },
+    ];
+    openContextMenu(e.clientX, e.clientY, items);
+  });
 }
 
 function bindTableTools() {
@@ -2970,8 +3050,9 @@ function onContentInput() {
   const ph = contentEl.querySelector('.empty-note');
   if (ph) {
     ph.classList.remove('empty-note');
+    const placeholder = t('emptyFile');
     for (const n of [...ph.childNodes]) {
-      if (n.nodeType === 3) n.textContent = n.textContent.replace('（空文件）', '');
+      if (n.nodeType === 3) n.textContent = n.textContent.replace(placeholder, '');
     }
   }
   clearTimeout(liveTimer);
@@ -3037,7 +3118,7 @@ function undo() {
     nativeUndoOk = false;
   }
   if (!state.edit) flushLive();
-  if (!undoStack.length) { toast('没有可撤销的操作'); return; }
+  if (!undoStack.length) { toast(t('nothingUndo')); return; }
   const snap = state.edit ? null : caretSnapshot();
   cancelEditing();
   redoStack.push(state.raw);
@@ -3052,7 +3133,7 @@ function redo() {
     nativeUndoOk = false;
   }
   if (!state.edit) flushLive();
-  if (!redoStack.length) { toast('没有可重做的操作'); return; }
+  if (!redoStack.length) { toast(t('nothingRedo')); return; }
   const snap = state.edit ? null : caretSnapshot();
   cancelEditing();
   undoStack.push(state.raw);
@@ -3177,7 +3258,7 @@ function openImageDialog(img, el, index) {
     toast(t('uploadingImage'));
     try {
       const res = await api.uploadImage(api.resolvePath(state.dir, rel));
-      if (!res || !res.url) { err.textContent = t('uploadFailedPrefix') + tUiText(res && res.error || t('uploadNoUrl')); return; }
+      if (!res || !res.url) { dismissToast(); err.textContent = t('uploadFailedPrefix') + tUiText(res && res.error || t('uploadNoUrl')); return; }
       img.dataset.origSrc = res.url;
       img.src = res.url;
       ui.value = res.url;
@@ -3185,6 +3266,7 @@ function openImageDialog(img, el, index) {
       closeLinkModal();
       toast(t('uploadSuccess'));
     } catch (err) {
+      dismissToast();
       err.textContent = t('uploadFailedPrefix') + (err && err.message || String(err));
     } finally {
       upload.disabled = false;
@@ -3829,6 +3911,7 @@ function bindContent() {
   bindLightbox();
   bindTableTools();
   bindContextMenu();
+  bindInputContextMenu();
   contentEl.addEventListener('dblclick', (e) => {
     const img = e.target.closest('img');
     if (img) openLightbox(img.src);
@@ -3866,6 +3949,28 @@ function bindContent() {
           insertPlain('  ');
           return;
         }
+      }
+    }
+    if (!state.edit && e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const sel = getSelection();
+      const anchorNode = sel && sel.rangeCount ? sel.anchorNode : null;
+      const anchorEl = anchorNode && (anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement);
+      const cell = anchorEl?.closest('td, th') || null;
+      if (cell && contentEl.contains(cell)) {
+        e.preventDefault();
+        const wrap = cell.closest('.table-wrap') || cell.closest('table');
+        if (wrap) {
+          const cells = [...wrap.querySelectorAll('td, th')];
+          const next = cells[cells.indexOf(cell) + (e.shiftKey ? -1 : 1)];
+          if (next) {
+            const r = document.createRange();
+            r.selectNodeContents(next);
+            sel.removeAllRanges();
+            sel.addRange(r);
+            next.scrollIntoView({ block: 'nearest' });
+          }
+        }
+        return;
       }
     }
     if (!state.edit && readSmartKey(e)) return;
@@ -4122,6 +4227,33 @@ async function saveCurrent() {
   }
 }
 
+async function createNewFile() {
+  const res = await api.newFile();
+  if (!res || res.canceled || res.saved) return;
+  if (res.error === 'exists') { toast(t('fileExists')); return; }
+  toast(t('newFileFailed') + tUiText(res.error || ''));
+}
+
+async function saveFileAs() {
+  if (!state.path) { toast(t('openFirst')); return; }
+  commitEditing();
+  flushLive();
+  const content = state.raw;
+  const res = await api.saveAs(content);
+  if (!res || res.canceled) return;
+  if (res.saved) {
+    clearTimeout(saveTimer);
+    clearTimeout(liveTimer);
+    state.lastSave = new Date();
+    state.dirty = false;
+    state.saveFailed = false;
+    updateSaveStatus();
+    toast(tf('savedAs', { name: api.basename(res.path) }));
+  } else if (res.error) {
+    toast(t('saveAsFailed') + tUiText(res.error));
+  }
+}
+
 function onEditorInput() {
   state.raw = editor.value;
   state.dirty = true;
@@ -4255,35 +4387,38 @@ function bindEditor() {
 
 /* ---------- 插入片段 ---------- */
 
-const INSERT_DEFS = {
-  h1: { block: '# ', ph: '标题' },
-  h2: { block: '## ', ph: '标题' },
-  h3: { block: '### ', ph: '标题' },
-  bold: { wrap: ['**', '**'], ph: '加粗文字' },
-  italic: { wrap: ['*', '*'], ph: '斜体文字' },
-  strike: { wrap: ['~~', '~~'], ph: '删除文字' },
-  underline: { wrap: ['++', '++'], ph: '下划线文字' },
-  mark: { wrap: ['==', '=='], ph: '高亮文字' },
-  sup: { wrap: ['^', '^'], ph: '上标' },
-  sub: { wrap: ['~', '~'], ph: '下标' },
-  code: { wrap: ['`', '`'], ph: '代码' },
-  link: { wrap: ['[', '](https://)'], ph: '链接文字', selectTail: 'https://' },
-  codeblock: { block: '```language\n', ph: '代码', tail: '\n```\n' },
-  table: { raw: '\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n' },
-  ul: { block: '- ', ph: '列表项' },
-  ol: { block: '1. ', ph: '列表项' },
-  task: { block: '- [ ] ', ph: '待办事项' },
-  quote: { block: '> ', ph: '引用内容' },
-  hr: { raw: '\n---\n' },
-  math: { block: '$$\n', ph: 'E = mc^2', tail: '\n$$\n' },
-  imath: { wrap: ['$', '$'], ph: 'E = mc^2' },
-  h4: { block: '#### ', ph: '标题' },
-  h5: { block: '##### ', ph: '标题' },
-  h6: { block: '###### ', ph: '标题' },
-  mflow: { raw: '\n```mermaid\nflowchart TD\n    A[开始] --> B{判断}\n    B -->|是| C[执行]\n    B -->|否| D[结束]\n```\n' },
-  mseq: { raw: '\n```mermaid\nsequenceDiagram\n    A->>B: 请求\n    B-->>A: 响应\n```\n' },
-  mpie: { raw: '\n```mermaid\npie title 占比\n    "甲" : 40\n    "乙" : 60\n```\n' },
-};
+function buildInsertDefs() {
+  return {
+    h1: { block: '# ', ph: t('phHeading') },
+    h2: { block: '## ', ph: t('phHeading') },
+    h3: { block: '### ', ph: t('phHeading') },
+    bold: { wrap: ['**', '**'], ph: t('phBoldText') },
+    italic: { wrap: ['*', '*'], ph: t('phItalicText') },
+    strike: { wrap: ['~~', '~~'], ph: t('phStrikeText') },
+    underline: { wrap: ['++', '++'], ph: t('phUnderlineText') },
+    mark: { wrap: ['==', '=='], ph: t('phMarkText') },
+    sup: { wrap: ['^', '^'], ph: t('sup') },
+    sub: { wrap: ['~', '~'], ph: t('sub') },
+    code: { wrap: ['`', '`'], ph: t('phCodeText') },
+    link: { wrap: ['[', '](https://)'], ph: t('phLinkText'), selectTail: 'https://' },
+    codeblock: { block: '```language\n', ph: t('phCodeText'), tail: '\n```\n' },
+    table: { raw: t('tplTable') },
+    ul: { block: '- ', ph: t('phListText') },
+    ol: { block: '1. ', ph: t('phListText') },
+    task: { block: '- [ ] ', ph: t('phTaskText') },
+    quote: { block: '> ', ph: t('phQuoteText') },
+    hr: { raw: '\n---\n' },
+    math: { block: '$$\n', ph: 'E = mc^2', tail: '\n$$\n' },
+    imath: { wrap: ['$', '$'], ph: 'E = mc^2' },
+    h4: { block: '#### ', ph: t('phHeading') },
+    h5: { block: '##### ', ph: t('phHeading') },
+    h6: { block: '###### ', ph: t('phHeading') },
+    mflow: { raw: t('tplMflow') },
+    mseq: { raw: t('tplMseq') },
+    mpie: { raw: t('tplMpie') },
+  };
+}
+let INSERT_DEFS = buildInsertDefs();
 
 function applyColorRange(range, color) {
   const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
@@ -4446,7 +4581,7 @@ async function openColorPanel() {
         const stripped = editor.value.slice(s, e).replace(/\{[^{}]+\}\(([^()]*)\)/g, '$1');
         editor.setRangeText(stripped, s, e, 'end');
       } else {
-        const inner = editor.value.slice(s, e) || '文字';
+        const inner = editor.value.slice(s, e) || t('colorText');
         editor.setRangeText(`{${color}}(${inner})`, s, e, 'end');
       }
       editor.focus();
@@ -4481,7 +4616,7 @@ async function insertSnippet(key) {
     pushUndo();
     const s = editor.selectionStart;
     const e = editor.selectionEnd;
-    const inner = editor.value.slice(s, e) || '文字';
+    const inner = editor.value.slice(s, e) || t('colorText');
     editor.setRangeText(`{${key.slice(6)}}(${inner})`, s, e, 'end');
     editor.focus();
     onEditorInput();
@@ -4522,7 +4657,7 @@ async function insertSnippet(key) {
       return;
     }
     const sel = document.getSelection();
-    if (!sel.rangeCount || !contentEl.contains(sel.anchorNode)) { toast('请先选中文字或将光标置于正文'); return; }
+    if (!sel.rangeCount || !contentEl.contains(sel.anchorNode)) { toast(t('insertSelectOrCaret')); return; }
     const r = sel.getRangeAt(0);
     const el = document.createElement(wrapTags[key]);
     el.textContent = INSERT_DEFS[key].ph;
@@ -4550,7 +4685,7 @@ async function insertSnippet(key) {
     else if (sel.rangeCount && contentEl.contains(sel.anchorNode)) anchorEl = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
     let block = anchorEl;
     while (block && block !== contentEl && block.parentElement !== contentEl) block = block.parentElement;
-    if (!block || block === contentEl || block.dataset.blk === undefined) { toast('请先将光标置于正文段落'); return; }
+    if (!block || block === contentEl || block.dataset.blk === undefined) { toast(t('insertCaretInParagraph')); return; }
     const li = anchorEl.closest('li');
     const hm = /^h([1-6])$/.exec(key);
     const inlineOnly = (n) => !(n.nodeType === 1 && (n.tagName === 'UL' || n.tagName === 'OL' || n.tagName === 'INPUT'));
@@ -4570,7 +4705,7 @@ async function insertSnippet(key) {
         h.dataset.blk = block.dataset.blk;
         while (block.firstChild) h.append(block.firstChild);
         block.replaceWith(h);
-      } else { toast('该块暂不支持转为标题'); return; }
+      } else { toast(t('blockNoHeading')); return; }
       placeCaret(h, true);
       commitLive();
       return;
@@ -4596,7 +4731,7 @@ async function insertSnippet(key) {
         bq.append(p);
         block.replaceWith(bq);
         placeCaret(p, true);
-      } else { toast('该块暂不支持转为引用'); return; }
+      } else { toast(t('blockNoQuote')); return; }
       commitLive();
       return;
     }
@@ -4655,7 +4790,7 @@ async function insertSnippet(key) {
       commitLive();
       return;
     }
-    toast('该块暂不支持转为列表');
+    toast(t('blockNoList'));
     return;
   }
   if (!state.edit && (key === 'hr' || key === 'codeblock' || key === 'table' || key === 'math' || key === 'mflow' || key === 'mseq' || key === 'mpie')) {
@@ -4694,7 +4829,7 @@ async function insertSnippet(key) {
     const s = editor.selectionStart;
     const e = editor.selectionEnd;
     editor.setRangeText('[^note]', s, e, 'end');
-    editor.value += '\n[^note]: 脚注内容\n';
+    editor.value += t('footnoteNote');
     editor.focus();
     onEditorInput();
     return;
@@ -5050,6 +5185,14 @@ async function exportHtml(bare = false) {
 /* ---------- 提示 ---------- */
 
 let toastHideTimer = null;
+function dismissToast() {
+  const el = $('#toast');
+  clearTimeout(toastTimer);
+  clearTimeout(toastHideTimer);
+  el.classList.remove('show');
+  el.hidden = true;
+}
+
 function toast(msg) {
   const t = $('#toast');
   clearTimeout(toastTimer);
@@ -5112,8 +5255,17 @@ function bindToolbar() {
   $('#btn-edit').addEventListener('click', () => toggleEdit(!state.edit));
   $('#btn-wide').addEventListener('click', () => applyWide(!state.wide, true));
   $('#btn-welcome-open').addEventListener('click', () => api.openDialog());
+  $('#btn-welcome-new').addEventListener('click', createNewFile);
   $('#btn-sample').addEventListener('click', async () => api.openPath(await api.samplePath()));
   $('#btn-clear-recent').addEventListener('click', async () => {
+    const ok = await api.confirm({
+      title: t('clearRecentTitle'),
+      message: t('clearRecentConfirm'),
+      buttons: [t('clear'), t('cancel')],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (!ok) return;
     await api.setConfig({ recent: [], lastFile: null });
     renderRecent([]);
   });
@@ -5145,11 +5297,18 @@ function bindScroll() {
 
 function bindKeys() {
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && contextMenu) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeContextMenu();
+    }
+  }, true);
+  window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!lightbox.hidden) closeLightbox();
-      else if (closeTopModal()) return;
-      else if (tableMenu) closeTableMenu();
       else if (contextMenu) closeContextMenu();
+      else if (tableMenu) closeTableMenu();
+      else if (closeTopModal()) return;
       else if (!floatBar.hidden) hideFloatBar();
       else if (searchOpen) closeSearch();
     } else if (e.altKey && e.key === 'ArrowLeft') {
@@ -5169,13 +5328,7 @@ function bindKeys() {
       else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
     }
   });
-  $('#toast').addEventListener('click', () => {
-    clearTimeout(toastTimer);
-    clearTimeout(toastHideTimer);
-    const t = $('#toast');
-    t.classList.remove('show');
-    t.hidden = true;
-  });
+  $('#toast').addEventListener('click', dismissToast);
 }
 
 function bindIpc() {
@@ -5183,10 +5336,32 @@ function bindIpc() {
   api.on('file:changed', (data) => {
     if (!state.path) return;
     if (data.content === state.raw) return;
-    if (state.pendingMutation) return;
-    if (state.edit && document.activeElement === editor) return;
+    if (state.pendingMutation || state.dirty || (state.edit && document.activeElement === editor)) {
+      const now = Date.now();
+      if (now - (state.externalNoticeAt || 0) > 3000) {
+        state.externalNoticeAt = now;
+        toast(t('externalChangeNotice'));
+      }
+      return;
+    }
     if (state.edit) editor.value = data.content;
     renderMarkdown(data.content, { preserve: true });
+  });
+  window.addEventListener('beforeunload', () => {
+    if (!state.path) return;
+    try {
+      if (state.edit) {
+        state.raw = editor.value;
+      } else {
+        clearTimeout(liveTimer);
+        const next = serializeDoc(contentEl);
+        if (next) state.raw = next;
+      }
+      if (state.dirty) {
+        const res = api.saveFileSync(state.raw);
+        if (res && res.saved) state.dirty = false;
+      }
+    } catch {}
   });
   api.on('theme:set', (t) => applyTheme(t, true));
   api.on('font:set', (f) => applyFont(f, true));
@@ -5204,6 +5379,8 @@ function bindIpc() {
   api.on('focus:set', (v) => applyFocusMode(v, false));
   api.on('typewriter:set', (v) => applyTypewriter(v, false));
   api.on('menu:save', saveCurrent);
+  api.on('menu:new', createNewFile);
+  api.on('menu:save-as', saveFileAs);
   api.on('menu:undo', undo);
   api.on('menu:redo', redo);
   api.on('menu:insert', insertSnippet);
@@ -5227,7 +5404,7 @@ function bindIpc() {
   api.on('pandoc:export', exportPandoc);
   api.on('find:result', ({ active, total }) => {
     if (!state.edit) return;
-    searchCount.textContent = total ? `${active}/${total}` : '无结果';
+    searchCount.textContent = total ? `${active}/${total}` : t('noMatches');
     searchCount.classList.toggle('no-match', !total);
     syncReplaceButtons();
   });
@@ -5302,9 +5479,11 @@ async function init() {
   applyTypewriter(cfg.typewriterMode === true, false);
   applyTypography(cfg.typography, false);
   applySidebar(cfg.sidebar !== false, false);
+  applySidebarWidth(cfg.sidebarWidth || DEFAULT_SIDEBAR_W, false);
   setSidebarTab(['files', 'articles', 'search'].includes(cfg.sidebarTab) ? cfg.sidebarTab : 'toc', false);
   updateZoomLabel();
   bindToolbar();
+  bindSidebarResizer();
   bindSearch();
   bindGlobalSearch();
   bindLanguageObserver();

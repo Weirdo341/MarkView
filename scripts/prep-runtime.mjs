@@ -14,7 +14,7 @@ try {
 function copyDir(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
-    if (ent.name === 'MarkView.exe') continue;
+    if (ent.name === 'MarkView.exe' || ent.name === 'default_app.asar') continue;
     const s = path.join(src, ent.name);
     const d = path.join(dst, ent.name);
     if (ent.isDirectory()) copyDir(s, d);

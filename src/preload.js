@@ -41,6 +41,8 @@ const LISTEN_CHANNELS = new Set([
   'find:result',
   'recent:cleared',
   'spell:context',
+  'menu:new',
+  'menu:save-as',
 ]);
 
 contextBridge.exposeInMainWorld('api', {
@@ -60,6 +62,10 @@ contextBridge.exposeInMainWorld('api', {
   version: () => ipcRenderer.invoke('app:version'),
   locale: () => ipcRenderer.invoke('app:locale'),
   saveFile: (content) => ipcRenderer.invoke('file:save', content),
+  saveFileSync: (content) => ipcRenderer.sendSync('file:save-sync', content),
+  newFile: () => ipcRenderer.invoke('file:new'),
+  saveAs: (content) => ipcRenderer.invoke('file:save-as', content),
+  confirm: (opts) => ipcRenderer.invoke('dialog:confirm', opts),
   historyList: (file) => ipcRenderer.invoke('history:list', file),
   historyRestore: (file, id) => ipcRenderer.invoke('history:restore', file, id),
   pandocStatus: () => ipcRenderer.invoke('pandoc:status'),

@@ -1,7 +1,7 @@
 {
   "name": "markview",
   "productName": "MarkView",
-  "version": "2.4.1-20261229",
+  "version": "2.5.0-20261229",
   "description": "简洁的本地 Markdown 阅读与编辑工具",
   "main": "src/main.js",
   "private": true,
@@ -96,7 +96,9 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "MarkView",
-      "artifactName": "MarkView-Setup-${version}.${ext}"
+      "artifactName": "MarkView-Setup-${version}.${ext}",
+      "differentialPackage": false,
+      "packElevateHelper": false
     },
     "portable": {
       "artifactName": "MarkView-Portable-${version}.${ext}"

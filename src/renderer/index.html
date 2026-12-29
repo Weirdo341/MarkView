@@ -12,40 +12,40 @@
   <div id="app">
     <header id="toolbar">
       <div class="toolbar-left">
-        <button id="btn-sidebar" class="tool-btn" data-i18n-title="sidebarTooltip" title="大纲侧栏 (Ctrl+Shift+L)">
+        <button id="btn-sidebar" class="tool-btn" data-i18n-title="sidebarTooltip" data-i18n-aria-label="sidebarTooltip" title="大纲侧栏 (Ctrl+Shift+L)" aria-label="大纲侧栏 (Ctrl+Shift+L)">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75Zm0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75ZM1.75 12h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1 0-1.5Z"/></svg>
         </button>
-        <button id="btn-open" class="tool-btn" data-i18n-title="openFileTooltip" title="打开文件 (Ctrl+O)">
+        <button id="btn-open" class="tool-btn" data-i18n-title="openFileTooltip" data-i18n-aria-label="openFileTooltip" title="打开文件 (Ctrl+O)" aria-label="打开文件 (Ctrl+O)">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg>
         </button>
-        <button id="btn-nav-back" class="tool-btn" data-i18n-title="navBackTooltip" title="后退 (Alt+←)" disabled>
+        <button id="btn-nav-back" class="tool-btn" data-i18n-title="navBackTooltip" data-i18n-aria-label="navBackTooltip" title="后退 (Alt+←)" aria-label="后退 (Alt+←)" disabled>
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M7.28 2.22a.75.75 0 0 1 0 1.06L3.56 7H14.5a.75.75 0 0 1 0 1.5H3.56l3.72 3.72a.75.75 0 1 1-1.06 1.06l-5-5a.75.75 0 0 1 0-1.06l5-5a.75.75 0 0 1 1.06 0Z"/></svg>
         </button>
-        <button id="btn-nav-forward" class="tool-btn" data-i18n-title="navForwardTooltip" title="前进 (Alt+→)" disabled>
+        <button id="btn-nav-forward" class="tool-btn" data-i18n-title="navForwardTooltip" data-i18n-aria-label="navForwardTooltip" title="前进 (Alt+→)" aria-label="前进 (Alt+→)" disabled>
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8.72 2.22a.75.75 0 0 1 1.06 0l5 5a.75.75 0 0 1 0 1.06l-5 5a.75.75 0 1 1-1.06-1.06L12.44 8.5H1.5a.75.75 0 0 1 0-1.5h10.94L8.72 3.28a.75.75 0 0 1 0-1.06Z"/></svg>
         </button>
-        <button id="btn-favorite" class="tool-btn" data-i18n-title="favoriteTooltip" title="收藏当前文档" aria-pressed="false">
+        <button id="btn-favorite" class="tool-btn" data-i18n-title="favoriteTooltip" data-i18n-aria-label="favoriteTooltip" title="收藏当前文档" aria-label="收藏当前文档" aria-pressed="false">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 1.5 10.1 5.8l4.9.7-3.55 3.45.84 4.88L8 12.55 3.71 14.83l.84-4.88L1 6.5l4.9-.7L8 1.5Z"/></svg>
         </button>
       </div>
       <div id="file-title" title="MarkView">MarkView</div>
       <div class="toolbar-right">
-        <button id="btn-wide" class="tool-btn" data-i18n-title="wideViewTooltip" title="宽屏视图">
-          <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M1.75 1h4.5a.75.75 0 0 1 0 1.5H3.56l3.22 3.22a.75.75 0 1 1-1.06 1.06L2.5 3.56v2.69a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 1.75 1Zm12.5 14h-4.5a.75.75 0 0 1 0-1.5h2.69l-3.22-3.22a.75.75 0 1 1 1.06-1.06l3.22 3.22V9.75a.75.75 0 0 1 1.5 0v4.5a.75.75 0 0 1-.75.75Z"/></svg>
+        <button id="btn-wide" class="tool-btn" data-i18n-title="wideViewTooltip" data-i18n-aria-label="wideViewTooltip" title="宽屏视图" aria-label="宽屏视图" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M2 4.25A.75.75 0 0 1 2.75 3.5h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 4.25Zm0 7.5a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1-.75-.75ZM4.28 7.28a.75.75 0 0 0 0 1.44L5.5 9.94v-3.88L4.28 7.28Zm7.44 0-1.22-1.22v3.88l1.22-1.22a.75.75 0 0 0 0-1.44Z"/></svg>
         </button>
-        <button id="btn-edit" class="tool-btn" data-i18n-title="sourceModeTooltip" title="源码模式 (Ctrl+E)">
-          <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M13.06 1.94a1.5 1.5 0 0 1 2.12 2.12l-8.7 8.7a1.5 1.5 0 0 1-.66.39l-2.6.74a.5.5 0 0 1-.62-.62l.74-2.6a1.5 1.5 0 0 1 .39-.66l8.7-8.7Zm1.06 1.06a.5.5 0 0 0-.7 0l-.9.9.7.7.9-.9a.5.5 0 0 0 0-.7Zm-1.66 1.66-.7-.7-7.64 7.64a.5.5 0 0 0-.13.22l-.45 1.58 1.58-.45a.5.5 0 0 0 .22-.13l7.12-7.16Z"/></svg>
+        <button id="btn-edit" class="tool-btn" data-i18n-title="sourceModeTooltip" data-i18n-aria-label="sourceModeTooltip" title="源码模式 (Ctrl+E)" aria-label="源码模式 (Ctrl+E)" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M5.22 3.22a.75.75 0 0 1 0 1.06L2.56 7l2.66 2.72a.75.75 0 0 1-1.06 1.06L.94 7.53a.75.75 0 0 1 0-1.06l3.22-3.25a.75.75 0 0 1 1.06 0Zm5.56 0a.75.75 0 0 1 1.06 0l3.22 3.25a.75.75 0 0 1 0 1.06l-3.22 3.25a.75.75 0 1 1-1.06-1.06L13.44 7l-2.66-2.72a.75.75 0 0 1 0-1.06ZM9.4 2.5a.75.75 0 0 1 .92.53l-2.6 9.5a.75.75 0 0 1-1.45-.4l2.6-9.5a.75.75 0 0 1 .53-.13Z"/></svg>
         </button>
-        <button id="btn-search" class="tool-btn" data-i18n-title="findTooltip" title="查找 (Ctrl+F)">
+        <button id="btn-search" class="tool-btn" data-i18n-title="findTooltip" data-i18n-aria-label="findTooltip" title="查找 (Ctrl+F)" aria-label="查找 (Ctrl+F)">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.5 4.5 0 1 0-9 0 4.5 4.5 0 0 0 9 0Z"/></svg>
         </button>
-        <button id="btn-theme" class="tool-btn" title="切换主题">
+        <button id="btn-theme" class="tool-btn" title="切换主题" aria-label="切换主题">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0ZM1.5 8a6.5 6.5 0 0 1 13 0 6.5 6.5 0 0 1-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.44a.25.25 0 0 1 .379-.213Z"/></svg>
         </button>
-        <button id="btn-image" class="tool-btn" data-i18n-title="exportImageTooltip" title="导出为长图 (Ctrl+Shift+E)">
+        <button id="btn-image" class="tool-btn" data-i18n-title="exportImageTooltip" data-i18n-aria-label="exportImageTooltip" title="导出为长图 (Ctrl+Shift+E)" aria-label="导出为长图 (Ctrl+Shift+E)">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M1.75 2.5a.75.75 0 0 0-.75.75v9.5c0 .414.336.75.75.75h12.5a.75.75 0 0 0 .75-.75v-9.5a.75.75 0 0 0-.75-.75H1.75ZM2.5 4h11v5.19l-1.72-1.72a.75.75 0 0 0-1.06 0l-3.22 3.22-2.22-2.22a.75.75 0 0 0-1.06 0L2.5 10.19V4Zm0 8v-.75l2.72-2.72 2.22 2.22a.75.75 0 0 0 1.06 0l3.22-3.22 1.78 1.78V12h-11ZM6 6.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>
         </button>
-        <button id="btn-pdf" class="tool-btn" data-i18n-title="exportPdfTooltip" title="导出为 PDF (Ctrl+P)">
+        <button id="btn-pdf" class="tool-btn" data-i18n-title="exportPdfTooltip" data-i18n-aria-label="exportPdfTooltip" title="导出为 PDF (Ctrl+P)" aria-label="导出为 PDF (Ctrl+P)">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path fill="currentColor" d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>
         </button>
       </div>
@@ -79,6 +79,7 @@
         </div>
           <div id="global-search-results"></div>
         </div>
+        <div id="sidebar-resizer" role="separator" aria-orientation="vertical" data-i18n-title="sidebarResizeTip" data-i18n-aria-label="sidebarResizeTip" title="拖拽调整侧栏宽度（双击恢复默认）" aria-label="拖拽调整侧栏宽度（双击恢复默认）" tabindex="0"></div>
       </aside>
       <div id="editor-wrap" hidden><textarea id="editor" spellcheck="false"></textarea></div>
       <div id="scroll">
@@ -90,7 +91,10 @@
           <h1>MarkView</h1>
           <p class="tagline" data-i18n="tagline">安静地阅读 Markdown</p>
           <p class="version" id="welcome-version"></p>
-          <button id="btn-welcome-open" class="primary-btn" data-i18n="welcomeOpen">打开文件</button>
+          <div class="welcome-actions">
+            <button id="btn-welcome-open" class="primary-btn" data-i18n="welcomeOpen">打开文件</button>
+            <button id="btn-welcome-new" class="secondary-btn" data-i18n="welcomeNew" data-i18n-title="welcomeNewTip" title="新建 Markdown 文件 (Ctrl+N)">新建文件</button>
+          </div>
           <p class="hint" data-i18n="dropHint">或将 Markdown 文件拖入窗口 · Ctrl+O</p>
           <div id="recent-wrap" hidden>
             <div class="recent-head"><span data-i18n="recentHead">最近打开</span><button id="btn-clear-recent" class="link-btn" data-i18n="clear">清空</button></div>
@@ -109,9 +113,9 @@
         <span id="stat-file" class="status-path"></span>
       </div>
       <div class="status-right">
-        <button id="btn-zoom-out" class="status-btn" data-i18n-title="statusZoomOut" title="缩小 (Ctrl+-)">−</button>
-        <button id="zoom-level" class="status-btn zoom-level" data-i18n-title="zoomLevel" title="缩放比例 · 点击重置 (Ctrl+0)">100%</button>
-        <button id="btn-zoom-in" class="status-btn" data-i18n-title="statusZoomIn" title="放大 (Ctrl+=)">+</button>
+        <button id="btn-zoom-out" class="status-btn" data-i18n-title="statusZoomOut" data-i18n-aria-label="statusZoomOut" title="缩小 (Ctrl+-)" aria-label="缩小 (Ctrl+-)">−</button>
+        <button id="zoom-level" class="status-btn zoom-level" data-i18n-title="zoomLevel" data-i18n-aria-label="zoomLevel" title="缩放比例 · 点击重置 (Ctrl+0)" aria-label="缩放比例 · 点击重置 (Ctrl+0)">100%</button>
+        <button id="btn-zoom-in" class="status-btn" data-i18n-title="statusZoomIn" data-i18n-aria-label="statusZoomIn" title="放大 (Ctrl+=)" aria-label="放大 (Ctrl+=)">+</button>
       </div>
     </footer>
   </div>
@@ -208,7 +212,7 @@
         </label>
       </div>
       <div class="export-batch">
-        <h4 data-i18n="batchExport">批量导出</h4>
+        <h4 data-i18n="batchExportTitle">批量导出</h4>
         <p data-i18n="batchExportHint">导出当前文件夹的 Markdown 文件，不包含子目录。</p>
         <div class="export-batch-row">
           <select id="batch-export-format"><option value="pdf">PDF</option><option value="html">HTML</option></select>

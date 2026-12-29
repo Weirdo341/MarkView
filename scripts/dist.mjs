@@ -17,17 +17,17 @@ run(['node_modules/electron-builder/out/cli/cli.js', `--${platform}`, ...(arch ?
 
 const dest = path.join(root, 'package');
 fs.mkdirSync(dest, { recursive: true });
-for (const f of fs.readdirSync(path.join(root, out))) {
-  if (/\.(exe|blockmap|dmg|zip|AppImage|deb)$/i.test(f)) {
-    fs.copyFileSync(path.join(root, out, f), path.join(dest, f));
-  }
+const artifactRe = /\.(exe|blockmap|dmg|zip|AppImage|deb)$/i;
+const produced = fs.readdirSync(path.join(root, out)).filter((f) => artifactRe.test(f));
+for (const f of produced) {
+  fs.copyFileSync(path.join(root, out, f), path.join(dest, f));
 }
-// 本地只保留最新版本安装包；旧版本以 GitHub Releases 为准
+// 本地只保留本次产出的最新版本安装包；旧版本与不再生成的同版本产物（如旧 blockmap）以 GitHub Releases 为准
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+const kept = new Set(produced);
 for (const f of fs.readdirSync(dest)) {
-  if (/\.(exe|blockmap|dmg|zip|AppImage|deb)$/i.test(f) && !f.includes(version)) {
-    fs.rmSync(path.join(dest, f));
-  }
+  if (!artifactRe.test(f)) continue;
+  if (!f.includes(version) || !kept.has(f)) fs.rmSync(path.join(dest, f));
 }
 // 尽力清理历史解包目录（被索引服务锁定的会留到重启后）；只删目录，避免误删 package-lock.json
 for (const d of fs.readdirSync(root)) {

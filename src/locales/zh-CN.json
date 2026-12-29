@@ -356,5 +356,13 @@
   "ctxSequence": "时序图",
   "ctxPie": "饼图",
   "ctxAddToDictionary": "添加到词典",
-  "ctxNoSuggestions": "暂无拼写建议"
+  "ctxNoSuggestions": "暂无拼写建议",
+  "exportSettingsTitle": "导出设置",
+  "themeTip": "主题：{name}（点击切换）",
+  "themeNameLight": "浅色",
+  "themeNameDark": "深色",
+  "themeNameSepia": "护眼",
+  "colN": "列{n}",
+  "rowN": "行{n}",
+  "eyedropper": "取色笔"
 }

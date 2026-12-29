@@ -39,7 +39,7 @@
         <button id="btn-search" class="tool-btn" data-i18n-title="findTooltip" title="查找 (Ctrl+F)">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.5 4.5 0 1 0-9 0 4.5 4.5 0 0 0 9 0Z"/></svg>
         </button>
-        <button id="btn-theme" class="tool-btn" data-i18n-title="switchThemeTooltip" title="切换主题">
+        <button id="btn-theme" class="tool-btn" title="切换主题">
           <svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0ZM1.5 8a6.5 6.5 0 0 1 13 0 6.5 6.5 0 0 1-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.44a.25.25 0 0 1 .379-.213Z"/></svg>
         </button>
         <button id="btn-image" class="tool-btn" data-i18n-title="exportImageTooltip" title="导出为长图 (Ctrl+Shift+E)">
@@ -71,7 +71,7 @@
         <div id="article-list" hidden></div>
         <div id="global-search-panel" hidden>
         <div class="global-search-controls">
-          <select id="global-search-scope" data-i18n="searchScope" aria-label="搜索范围">
+          <select id="global-search-scope" data-i18n-aria-label="searchScope" aria-label="搜索范围">
             <option value="folder" data-i18n="searchFolder">当前文件夹</option>
             <option value="document" data-i18n="searchDocument">当前文档</option>
           </select>
@@ -163,23 +163,23 @@
 
   <div id="typo-modal" class="link-modal" hidden>
     <div class="link-card typo-card">
-      <h3>字体与排版</h3>
-      <label>正文字号 <span id="typo-size-val">17px</span></label>
+      <h3 data-i18n="typoTitle">字体与排版</h3>
+      <label><span data-i18n="fontSize">正文字号</span> <span id="typo-size-val" class="typo-val">17px</span></label>
       <input id="typo-size" type="range" min="14" max="24" step="1" value="17" />
-      <label>行高 <span id="typo-lh-val">1.80</span></label>
+      <label><span data-i18n="lineHeight">行高</span> <span id="typo-lh-val" class="typo-val">1.80</span></label>
       <input id="typo-lh" type="range" min="1.4" max="2.4" step="0.05" value="1.8" />
-      <label>段距 <span id="typo-ps-val">1.0</span></label>
+      <label><span data-i18n="paragraphSpace">段距</span> <span id="typo-ps-val" class="typo-val">1.0</span></label>
       <input id="typo-ps" type="range" min="0.5" max="2" step="0.1" value="1" />
       <div class="link-btns">
-        <button id="typo-reset">恢复默认</button>
-        <button id="typo-close" class="primary">完成</button>
+        <button id="typo-reset" data-i18n="reset">恢复默认</button>
+        <button id="typo-close" class="primary" data-i18n="done">完成</button>
       </div>
     </div>
   </div>
 
   <div id="export-modal" class="link-modal" hidden>
     <div class="link-card export-card">
-      <h3 data-i18n="exportSettings">导出设置</h3>
+      <h3 data-i18n="exportSettingsTitle">导出设置</h3>
       <div class="export-grid">
         <label><span data-i18n="pdfPageSize">PDF 纸张</span>
           <select id="export-pdf-size"><option value="A4">A4</option><option value="Letter">Letter</option></select>

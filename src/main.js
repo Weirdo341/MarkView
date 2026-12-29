@@ -309,10 +309,19 @@ function applyZoom() {
 }
 
 function setZoom(level) {
-  config.zoom = Math.max(-3, Math.min(4, level));
+  config.zoom = Math.max(-4, Math.min(4, level));
   saveConfig();
   applyZoom();
   win?.webContents.send('zoom:changed', config.zoom);
+}
+
+const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+function zoomStep(level, dir) {
+  const cur = 100 * Math.pow(1.2, level);
+  let next;
+  if (dir > 0) next = ZOOM_STEPS.find((p) => p > cur + 1) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  else next = [...ZOOM_STEPS].reverse().find((p) => p < cur - 1) ?? ZOOM_STEPS[0];
+  return Math.log(next / 100) / Math.log(1.2);
 }
 
 function setTheme(theme) {
@@ -608,8 +617,8 @@ function buildMenu() {
           ],
         },
         { type: 'separator' },
-        { label: '放大', accelerator: 'CmdOrCtrl+=', click: () => setZoom(config.zoom + 0.5) },
-        { label: '缩小', accelerator: 'CmdOrCtrl+-', click: () => setZoom(config.zoom - 0.5) },
+        { label: '放大', accelerator: 'CmdOrCtrl+=', click: () => setZoom(zoomStep(config.zoom, 1)) },
+        { label: '缩小', accelerator: 'CmdOrCtrl+-', click: () => setZoom(zoomStep(config.zoom, -1)) },
         { label: '重置缩放', accelerator: 'CmdOrCtrl+0', click: () => setZoom(0) },
         { type: 'separator' },
         { label: '全屏', role: 'togglefullscreen' },

@@ -52,7 +52,7 @@ for (const [name, def] of Object.entries(LANGS)) hljs.registerLanguage(name, def
 const MD_EXTS = ['.md', '.markdown', '.mdown', '.mkd', '.txt'];
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp'];
 const THEMES = ['light', 'dark', 'sepia'];
-const THEME_LABEL = { light: '浅色', dark: '深色', sepia: '护眼' };
+const UI_SKIP_SELECTOR = '#content, #editor, .article-row, .search-result, #toc, #file-tree, #recent-list, #favorite-list, .search-group-title, .history-preview';
 const MERMAID_THEME = { light: 'default', dark: 'dark', sepia: 'neutral' };
 
 let currentLanguage = 'zh-CN';
@@ -84,7 +84,7 @@ function tUiText(text) {
 }
 function translateUi(root = document.body) {
   if (root.nodeType === Node.TEXT_NODE) {
-    if (root.parentElement?.closest('#content, #editor, .article-row, .search-result')) return;
+    if (root.parentElement?.closest(UI_SKIP_SELECTOR)) return;
     const raw = root.nodeValue;
     const trimmed = raw.trim();
     const translated = tUiText(trimmed);
@@ -96,10 +96,10 @@ function translateUi(root = document.body) {
     return;
   }
   if (root.nodeType !== Node.ELEMENT_NODE) return;
-  if (root.id === 'content' || root.id === 'editor' || root.closest('#content, #editor, .article-row, .search-result')) return;
+  if (root.id === 'content' || root.id === 'editor' || root.closest(UI_SKIP_SELECTOR)) return;
   const elements = [root, ...root.querySelectorAll('*')];
   for (const el of elements) {
-    if (el.id === 'content' || el.id === 'editor' || el.closest('#content, #editor, .article-row, .search-result')) continue;
+    if (el.id === 'content' || el.id === 'editor' || el.closest(UI_SKIP_SELECTOR)) continue;
     if (el.dataset.i18n) {
       const value = t(el.dataset.i18n);
       if (el.textContent !== value) el.textContent = value;
@@ -117,7 +117,7 @@ function translateUi(root = document.body) {
   }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(n) {
-      return n.parentElement?.closest('#content, #editor, .article-row, .search-result') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      return n.parentElement?.closest(UI_SKIP_SELECTOR) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
     },
   });
   let node;
@@ -131,6 +131,11 @@ function applyLanguage(lang) {
   translatingUi = false;
   if (typeof updateStats === 'function') updateStats();
   if (typeof updateSaveStatus === 'function') updateSaveStatus();
+  if (typeof updateThemeTooltip === 'function') updateThemeTooltip();
+  contentEl.querySelectorAll('.copy-btn').forEach((b) => { b.textContent = t('copy'); });
+  contentEl.querySelectorAll('.blk-delete').forEach((b) => { b.textContent = t('delete'); b.title = t('deleteBlockTip'); });
+  contentEl.querySelectorAll('.blk-drag').forEach((b) => { b.title = t('dragBlock'); });
+  contentEl.querySelectorAll('.table-cfg-btn').forEach((b) => { b.textContent = t('configure'); b.title = t('tableCfgTip'); });
 }
 function bindLanguageObserver() {
   new MutationObserver((mutations) => {
@@ -613,11 +618,11 @@ function enhanceCodeBlocks() {
     label.textContent = lang || 'text';
     const btn = document.createElement('button');
     btn.className = 'copy-btn';
-    btn.textContent = '复制';
+    btn.textContent = t('copy');
     btn.addEventListener('click', async () => {
       const ok = await copyText(raw);
-      btn.textContent = ok ? '已复制' : '复制失败';
-      setTimeout(() => { btn.textContent = '复制'; }, 1500);
+      btn.textContent = ok ? t('copied') : t('copyFailed');
+      setTimeout(() => { btn.textContent = t('copy'); }, 1500);
     });
     head.append(label, btn);
     pre.replaceWith(wrap);
@@ -796,10 +801,14 @@ function updateStats() {
 
 /* ---------- 主题 / 侧栏 / 缩放 ---------- */
 
+function updateThemeTooltip() {
+  const names = { light: t('themeNameLight'), dark: t('themeNameDark'), sepia: t('themeNameSepia') };
+  $('#btn-theme').title = tf('themeTip', { name: names[state.theme] || state.theme });
+}
 function applyTheme(theme, persist) {
   state.theme = theme;
   document.documentElement.dataset.theme = theme;
-  $('#btn-theme').title = `主题：${THEME_LABEL[theme]}（点击切换）`;
+  updateThemeTooltip();
   if (persist) api.setConfig({ theme });
   rerenderMermaidForTheme();
 }
@@ -811,6 +820,7 @@ function applyFont(font, persist) {
 }
 
 function applyWide(on, persist) {
+  if (persist && !state.path) { toast(t('openFirst')); return; }
   state.wide = Boolean(on);
   document.body.classList.toggle('wide', state.wide);
   $('#btn-wide').classList.toggle('active', state.wide);
@@ -1168,6 +1178,7 @@ function bindTypo() {
 }
 
 function applySidebar(show, persist) {
+  if (persist && !state.path) { toast(t('openFirst')); return; }
   state.sidebar = show;
   document.body.classList.toggle('sidebar-hidden', !show);
   $('#sidebar').inert = !show;
@@ -1459,8 +1470,13 @@ function updateZoomLabel() {
   $('#zoom-level').textContent = Math.round(100 * Math.pow(1.2, state.zoom)) + '%';
 }
 
+const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
 function zoomBy(delta) {
-  api.setZoom(Math.max(-3, Math.min(4, Math.round((state.zoom + delta) * 2) / 2)));
+  const cur = 100 * Math.pow(1.2, state.zoom);
+  let next;
+  if (delta > 0) next = ZOOM_STEPS.find((p) => p > cur + 1) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  else next = [...ZOOM_STEPS].reverse().find((p) => p < cur - 1) ?? ZOOM_STEPS[0];
+  api.setZoom(Math.log(next / 100) / Math.log(1.2));
 }
 
 /* ---------- 搜索 / 替换 ---------- */
@@ -1543,6 +1559,7 @@ function runFind(opts) {
 }
 
 function openSearch() {
+  if (!state.path) { toast(t('openFirst')); return; }
   const sel = document.getSelection();
   let seedRange = null;
   if (sel.rangeCount && !sel.isCollapsed && contentEl.contains(sel.anchorNode)) {
@@ -1979,7 +1996,7 @@ function openTableDialog(wrap) {
   card.style.maxHeight = '80vh';
   card.style.overflowY = 'auto';
   const title = document.createElement('h3');
-  title.textContent = '表格配置';
+  title.textContent = t('tableConfig');
   card.append(title);
   const colInputs = [];
   for (let i = 0; i < colCount; i++) {
@@ -1988,20 +2005,20 @@ function openTableDialog(wrap) {
     row.style.gap = '8px';
     row.style.alignItems = 'center';
     const lab = document.createElement('label');
-    lab.textContent = '列' + (i + 1);
-    lab.style.width = '44px';
+    lab.textContent = tf('colN', { n: i + 1 });
+    lab.style.width = '64px';
     const w = document.createElement('input');
     w.type = 'number';
     w.min = '40';
-    w.placeholder = '宽(px)';
+    w.placeholder = t('widthPx');
     w.style.width = '90px';
     w.value = (cfg.cols && cfg.cols[i] && cfg.cols[i].w) || '';
     const al = document.createElement('select');
     al.style.flex = '1';
-    for (const [v, t] of [['', '默认对齐'], ['left', '左对齐'], ['center', '居中'], ['right', '右对齐']]) {
+    for (const [v, tKey] of [['', 'defaultAlign'], ['left', 'alignLeft'], ['center', 'alignCenter'], ['right', 'alignRight']]) {
       const o = document.createElement('option');
       o.value = v;
-      o.textContent = t;
+      o.textContent = t(tKey);
       al.append(o);
     }
     al.value = (cfg.cols && cfg.cols[i] && cfg.cols[i].align) || '';
@@ -2016,12 +2033,12 @@ function openTableDialog(wrap) {
     row.style.gap = '8px';
     row.style.alignItems = 'center';
     const lab = document.createElement('label');
-    lab.textContent = '行' + (i + 1);
-    lab.style.width = '44px';
+    lab.textContent = tf('rowN', { n: i + 1 });
+    lab.style.width = '64px';
     const h = document.createElement('input');
     h.type = 'number';
     h.min = '24';
-    h.placeholder = '高(px)';
+    h.placeholder = t('heightPx');
     h.style.width = '90px';
     h.value = (cfg.rows && cfg.rows[i] && cfg.rows[i].h) || '';
     row.append(lab, h);
@@ -2031,14 +2048,14 @@ function openTableDialog(wrap) {
   const hint = document.createElement('div');
   hint.className = 'link-err';
   hint.style.color = 'var(--fg-muted)';
-  hint.textContent = '留空表示自动；也可直接拖拽表格边线调整';
+  hint.textContent = t('tableHint');
   card.append(hint);
   const btns = document.createElement('div');
   btns.className = 'link-btns';
   const cancel = document.createElement('button');
-  cancel.textContent = '取消';
+  cancel.textContent = t('cancel');
   const apply = document.createElement('button');
-  apply.textContent = '应用';
+  apply.textContent = t('apply');
   apply.className = 'primary';
   apply.addEventListener('click', async () => {
     const next = {
@@ -2331,7 +2348,9 @@ function bindContextMenu() {
       items.push({ label: t('copyImageAddress'), run: () => copyToClipboard(img.dataset.origSrc || img.getAttribute('src') || '') });
       items.push({ label: t('ctxRemoveImage'), run: () => {
         const wrap = img.closest('.img-resize-wrap');
+        const blkEl = img.closest('[data-blk]');
         (wrap || img).remove();
+        if (blkEl && blkEl.isConnected && !blkEl.textContent.replace(/[\u200B\s]/g, '') && !blkEl.querySelector('img, a, code, .katex, input, hr')) blkEl.remove();
         commitLive();
       } });
       items.push(null);
@@ -2382,13 +2401,13 @@ function bindTableTools() {
     const menu = document.createElement('div');
     menu.className = 'table-menu';
     const items = [
-      ['在上方插入行', () => insertRow(wrap, rowIdx)],
-      ['在下方插入行', () => insertRow(wrap, rowIdx + 1)],
-      ['在左侧插入列', () => insertCol(wrap, colIdx)],
-      ['在右侧插入列', () => insertCol(wrap, colIdx + 1)],
+      [t('insertRowAbove'), () => insertRow(wrap, rowIdx)],
+      [t('insertRowBelow'), () => insertRow(wrap, rowIdx + 1)],
+      [t('insertColLeft'), () => insertCol(wrap, colIdx)],
+      [t('insertColRight'), () => insertCol(wrap, colIdx + 1)],
       ['sep', null],
-      ['删除本行', () => removeRow(wrap, rowIdx)],
-      ['删除本列', () => removeCol(wrap, colIdx)],
+      [t('deleteRow'), () => removeRow(wrap, rowIdx)],
+      [t('deleteCol'), () => removeCol(wrap, colIdx)],
     ];
     for (const [label, fn] of items) {
       if (label === 'sep') {
@@ -2765,7 +2784,16 @@ function blockSer(el, blk) {
 
 /* ---------- 整篇实时序列化（阅读视图 = 直接编辑源码） ---------- */
 
+function pruneEmptyInline(root) {
+  for (const el of [...root.querySelectorAll('strong, b, em, i, del, s, code, mark, u, sub, span[data-color], a')]) {
+    if (el.closest('pre, .katex, .mermaid-block, .yaml-frontmatter')) continue;
+    if (el.querySelector('img, br, input, .katex, .katex-display')) continue;
+    if (!el.textContent.replace(/[\u200B\s]/g, '')) el.remove();
+  }
+}
+
 function serializeDoc(root) {
+  pruneEmptyInline(root);
   const out = [];
   for (const el of root.children) {
     const ser = serializeBlockEl(el);
@@ -2986,9 +3014,9 @@ function applyBlockEdit(index, ser) {
   if (oldSeg.length && oldSeg[oldSeg.length - 1] === '' && out.length && out[out.length - 1] !== '') {
     out = [...out, ''];
   }
-  state.raw = [...lines.slice(0, blk.start), ...out, ...lines.slice(blk.end)].join('\n');
+  state.raw = [...lines.slice(0, blk.start), ...out, ...lines.slice(blk.end)].join('\n').replace(/\n{3,}/g, '\n\n');
   saveCurrent();
-  if (ser.length === 0) toast('已删除整块，Ctrl+Z 可撤销');
+  if (ser.length === 0) toast(t('blockDeleted'));
   renderMarkdown(state.raw, { preserve: true });
 }
 
@@ -3096,15 +3124,15 @@ function openImageDialog(img, el, index) {
   wrap.className = 'link-modal link-popover';
   const card = document.createElement('div');
   card.className = 'link-card';
-  card.style.width = '420px';
+  card.style.width = '500px';
   const title = document.createElement('h3');
-  title.textContent = '编辑图片';
+  title.textContent = t('editImage');
   const r1 = document.createElement('label');
-  r1.textContent = '图片名称（替代文字）';
+  r1.textContent = t('imageAlt');
   const ti = document.createElement('input');
   ti.value = img.getAttribute('alt') || '';
   const r2 = document.createElement('label');
-  r2.textContent = '图片地址（相对路径或 URL）';
+  r2.textContent = t('imagePath');
   const ui = document.createElement('input');
   ui.value = img.dataset.origSrc || img.getAttribute('src') || '';
   const err = document.createElement('div');
@@ -3112,23 +3140,23 @@ function openImageDialog(img, el, index) {
   const btns = document.createElement('div');
   btns.className = 'link-btns';
   const pick = document.createElement('button');
-  pick.textContent = '换图…';
+  pick.textContent = t('changeImage');
   const zoom = document.createElement('button');
-  zoom.textContent = '放大查看';
+  zoom.textContent = t('zoomView');
   const upload = document.createElement('button');
   upload.className = 'upload-image-btn';
   upload.textContent = t('uploadImage');
   const del = document.createElement('button');
-  del.textContent = '移除图片';
+  del.textContent = t('removeImage');
   const cancel = document.createElement('button');
-  cancel.textContent = '取消';
+  cancel.textContent = t('cancel');
   const apply = document.createElement('button');
-  apply.textContent = '应用';
+  apply.textContent = t('apply');
   apply.className = 'primary';
   const validate = () => {
     const v = ui.value.trim();
     const ok = v.length > 0 && !/\s/.test(v) && (/^(https?:\/\/|data:image\/)/i.test(v) || /^[^\\:*?"<>|]+$/.test(v));
-    err.textContent = ok ? '' : '地址不合法：需为无空格的相对路径、http(s) URL 或 data:image';
+    err.textContent = ok ? '' : t('invalidImagePath');
     return ok;
   };
   ui.addEventListener('input', validate);
@@ -3163,7 +3191,10 @@ function openImageDialog(img, el, index) {
     }
   });
   del.addEventListener('click', () => {
-    img.remove();
+    const wrap = img.closest('.img-resize-wrap');
+    const blkEl = img.closest('[data-blk]');
+    (wrap || img).remove();
+    if (blkEl && blkEl.isConnected && !blkEl.textContent.replace(/[\u200B\s]/g, '') && !blkEl.querySelector('img, a, code, .katex, input, hr')) blkEl.remove();
     commitLive();
     closeLinkModal();
   });
@@ -3202,10 +3233,10 @@ function openHrBar(el, index) {
   const bar = document.createElement('div');
   bar.className = 'hr-bar';
   const del = document.createElement('button');
-  del.textContent = '删除分隔线';
+  del.textContent = t('deleteHr');
   del.addEventListener('click', commitEditing);
   const cancel = document.createElement('button');
-  cancel.textContent = '取消';
+  cancel.textContent = t('cancel');
   cancel.addEventListener('click', cancelEditing);
   bar.append(del, cancel);
   el.append(bar);
@@ -3303,13 +3334,13 @@ function openLinkDialog(a, isNew = false) {
   const card = document.createElement('div');
   card.className = 'link-card';
   const title = document.createElement('h3');
-  title.textContent = isNew ? '插入链接' : '编辑链接';
+  title.textContent = isNew ? t('insertLinkDialog') : t('editLinkDialog');
   const r1 = document.createElement('label');
-  r1.textContent = '链接名称';
+  r1.textContent = t('linkName');
   const ti = document.createElement('input');
   ti.value = a.textContent;
   const r2 = document.createElement('label');
-  r2.textContent = '链接地址';
+  r2.textContent = t('linkUrl');
   const ui = document.createElement('input');
   ui.value = a.getAttribute('href') || '';
   const err = document.createElement('div');
@@ -3317,18 +3348,18 @@ function openLinkDialog(a, isNew = false) {
   const btns = document.createElement('div');
   btns.className = 'link-btns';
   const open = document.createElement('button');
-  open.textContent = '打开链接';
+  open.textContent = t('openLink');
   const unlink = document.createElement('button');
-  unlink.textContent = '移除链接';
+  unlink.textContent = t('removeLink');
   const cancel = document.createElement('button');
-  cancel.textContent = '取消';
+  cancel.textContent = t('cancel');
   const apply = document.createElement('button');
-  apply.textContent = '应用';
+  apply.textContent = t('apply');
   apply.className = 'primary';
   const validate = () => {
     const nameOk = ti.value.trim().length > 0;
     const urlOk = validLinkUrl(ui.value.trim());
-    err.textContent = !nameOk ? '链接名称不能为空' : !urlOk ? '地址不合法：需以 http(s)://、mailto:、#、/ 或 ./ 开头，且不含空格' : '';
+    err.textContent = !nameOk ? t('linkNameRequired') : !urlOk ? t('invalidLinkUrl') : '';
     return nameOk && urlOk;
   };
   ti.addEventListener('input', validate);
@@ -3389,7 +3420,7 @@ function openLinkDialog(a, isNew = false) {
 }
 function clearHover() {
   if (!hoverBlk) return;
-  hoverBlk.classList.remove('blk-hover');
+  hoverBlk.classList.remove('blk-hover', 'blk-tools-below');
   hoverBlk.querySelectorAll('.blk-delete, .blk-drag, .table-cfg-btn').forEach((b) => b.remove());
   hoverBlk = null;
 }
@@ -3407,14 +3438,14 @@ function bindBlockHover() {
     const drag = document.createElement('button');
     drag.className = 'blk-drag';
     drag.textContent = '⋮⋮';
-    drag.title = '拖拽调整块顺序';
+    drag.title = t('dragBlock');
     drag.draggable = true;
     drag.addEventListener('mousedown', (ev) => ev.stopPropagation());
     host.append(drag);
     const btn = document.createElement('button');
     btn.className = 'blk-delete';
-    btn.textContent = '删除';
-    btn.title = '删除整块内容';
+    btn.textContent = t('delete');
+    btn.title = t('deleteBlockTip');
     btn.addEventListener('mousedown', (ev) => ev.stopPropagation());
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -3423,38 +3454,44 @@ function bindBlockHover() {
       commitLive();
     });
     host.append(btn);
+    if (!blkEl.classList.contains('table-wrap')) drag.style.right = ((btn.offsetWidth || 45) + 4) + 'px';
+    if (!blkEl.classList.contains('code-block') && !blkEl.classList.contains('table-wrap') && blkEl.tagName !== 'HR') {
+      const sr = scrollEl.getBoundingClientRect();
+      const br = blkEl.getBoundingClientRect();
+      blkEl.classList.toggle('blk-tools-below', br.top - sr.top < 28);
+    }
     if (blkEl.classList.contains('table-wrap')) {
       const tbl = blkEl.querySelector('table');
       const cfgBtn = document.createElement('button');
       cfgBtn.className = 'table-cfg-btn';
-      cfgBtn.textContent = '配置';
-      cfgBtn.title = '列宽 / 对齐 / 行高';
+      cfgBtn.textContent = t('configure');
+      cfgBtn.title = t('tableCfgTip');
       cfgBtn.addEventListener('mousedown', (ev) => ev.stopPropagation());
       cfgBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         openTableDialog(blkEl);
       });
       blkEl.append(cfgBtn);
-      const tableRight = tbl.offsetLeft + tbl.offsetWidth;
       const gap = 6;
       const wDrag = drag.offsetWidth || 24;
       const wCfg = cfgBtn.offsetWidth || 45;
       const wDel = btn.offsetWidth || 45;
       const total = wDrag + wCfg + wDel + gap * 2;
-      if (tableRight + 8 + total <= blkEl.clientWidth - 4) {
-        let x = tableRight + 8;
+      const wrapRect = blkEl.getBoundingClientRect();
+      const tblRect = tbl.getBoundingClientRect();
+      const place = (leftStart) => {
+        let x = leftStart;
         for (const [el, w] of [[drag, wDrag], [cfgBtn, wCfg], [btn, wDel]]) {
-          el.style.left = x + 'px';
+          el.style.left = Math.round(x) + 'px';
           el.style.right = 'auto';
           el.style.top = '4px';
+          el.style.bottom = 'auto';
           x += w + gap;
         }
-      } else {
-        const base = Math.max(4, blkEl.clientWidth - tableRight - 4);
-        btn.style.right = base + 'px';
-        drag.style.right = (base + wDel + gap) + 'px';
-        cfgBtn.style.right = (base + wDel + gap + wDrag + gap) + 'px';
-      }
+      };
+      if (wrapRect.right - tblRect.right >= total + 12) place(tblRect.right - wrapRect.left + 8);
+      else if (tblRect.left - wrapRect.left >= total + 12) place(tblRect.left - wrapRect.left - total - 8);
+      else place(Math.max(4, wrapRect.width - total - 4));
     }
   });
   contentEl.addEventListener('mouseleave', clearHover);
@@ -4296,14 +4333,14 @@ async function openColorPanel() {
   await state.renderChain;
   const sel = document.getSelection();
   const snap = lastSelSnap || (sel.rangeCount && !sel.isCollapsed ? snapshotRange(sel.getRangeAt(0)) : null);
-  if (!state.edit && !snap) { toast('请先选中要着色的文字'); return; }
+  if (!state.edit && !snap) { toast(t('selectColor')); return; }
 
   const wrap = document.createElement('div');
   wrap.className = 'link-modal color-panel';
   const card = document.createElement('div');
   card.className = 'link-card cp-card';
   const title = document.createElement('h3');
-  title.textContent = '文字颜色';
+  title.textContent = t('textColor');
 
   const mkSwatches = (labelText, colors) => {
     const sec = document.createElement('div');
@@ -4336,8 +4373,8 @@ async function openColorPanel() {
   preview.className = 'cp-preview';
   const pick = document.createElement('button');
   pick.className = 'cp-pick';
-  pick.title = '取色笔：从屏幕任意位置取色';
-  pick.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M13.35 2.65a2.5 2.5 0 0 0-3.54 0L8.4 4.06l-.7-.7a.75.75 0 0 0-1.06 1.06l.7.7-4.6 4.6a2 2 0 0 0-.55 1.03l-.42 1.9a.75.75 0 0 0 .89.89l1.9-.42a2 2 0 0 0 1.03-.55l4.6-4.6.7.7a.75.75 0 0 0 1.06-1.06l-.7-.7 1.41-1.41a2.5 2.5 0 0 0 0-3.54Z"/></svg><span>取色笔</span>';
+  pick.title = t('eyedropperTip');
+  pick.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M13.35 2.65a2.5 2.5 0 0 0-3.54 0L8.4 4.06l-.7-.7a.75.75 0 0 0-1.06 1.06l.7.7-4.6 4.6a2 2 0 0 0-.55 1.03l-.42 1.9a.75.75 0 0 0 .89.89l1.9-.42a2 2 0 0 0 1.03-.55l4.6-4.6.7.7a.75.75 0 0 0 1.06-1.06l-.7-.7 1.41-1.41a2.5 2.5 0 0 0 0-3.54Z"/></svg><span>' + t('eyedropper') + '</span>';
   const native = document.createElement('input');
   native.type = 'color';
   native.className = 'cp-native';
@@ -4349,11 +4386,11 @@ async function openColorPanel() {
   const btns = document.createElement('div');
   btns.className = 'link-btns';
   const clear = document.createElement('button');
-  clear.textContent = '清除颜色';
+  clear.textContent = t('clearColor');
   const cancel = document.createElement('button');
-  cancel.textContent = '取消';
+  cancel.textContent = t('cancel');
   const apply = document.createElement('button');
-  apply.textContent = '应用';
+  apply.textContent = t('apply');
   apply.className = 'primary';
   btns.append(clear, cancel, apply);
 
@@ -4361,7 +4398,7 @@ async function openColorPanel() {
     const hex = normalizeHex(hexInput.value);
     preview.style.background = hex || 'transparent';
     preview.classList.toggle('invalid', !hex && hexInput.value.trim() !== '');
-    err.textContent = !hex && hexInput.value.trim() !== '' ? '颜色格式不合法，示例：#ff0000 或 #f00' : '';
+    err.textContent = !hex && hexInput.value.trim() !== '' ? t('invalidColor') : '';
   };
   hexInput.addEventListener('input', refreshPreview);
   hexInput.addEventListener('keydown', (e) => {
@@ -4384,7 +4421,7 @@ async function openColorPanel() {
   });
   apply.addEventListener('click', () => {
     const hex = normalizeHex(hexInput.value);
-    if (!hex) { refreshPreview(); if (!hexInput.value.trim()) err.textContent = '请输入颜色值，或点击上方色块'; return; }
+    if (!hex) { refreshPreview(); if (!hexInput.value.trim()) err.textContent = t('colorInputHint'); return; }
     applyFromPanel(hex);
   });
   clear.addEventListener('click', () => applyFromPanel('clear'));
@@ -4392,7 +4429,7 @@ async function openColorPanel() {
   wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) closeColorPanel(); });
   card.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeColorPanel(); });
 
-  card.append(title, mkSwatches('主题色', THEME_COLORS), mkSwatches('标准色', STANDARD_COLORS), custom, err, btns);
+  card.append(title, mkSwatches(t('themeColors'), THEME_COLORS), mkSwatches(t('standardColors'), STANDARD_COLORS), custom, err, btns);
   wrap.append(card);
   document.body.append(wrap);
   colorPanel = wrap;
@@ -4418,7 +4455,7 @@ async function openColorPanel() {
     }
     await state.renderChain;
     const range = restoreRange(snap) || getActiveRange();
-    if (!range) { toast('选区已失效，请重新选中文字'); return; }
+    if (!range) { toast(t('selectionLost')); return; }
     applyColorRange(range, color);
     document.getSelection().removeAllRanges();
     lastSelSnap = null;

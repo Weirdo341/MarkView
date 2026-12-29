@@ -356,5 +356,13 @@
   "ctxSequence": "Sequence Diagram",
   "ctxPie": "Pie Chart",
   "ctxAddToDictionary": "Add to Dictionary",
-  "ctxNoSuggestions": "No spelling suggestions"
+  "ctxNoSuggestions": "No spelling suggestions",
+  "exportSettingsTitle": "Export Settings",
+  "themeTip": "Theme: {name} (click to switch)",
+  "themeNameLight": "Light",
+  "themeNameDark": "Dark",
+  "themeNameSepia": "Sepia",
+  "colN": "Column {n}",
+  "rowN": "Row {n}",
+  "eyedropper": "Eyedropper"
 }

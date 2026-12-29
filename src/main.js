@@ -368,6 +368,13 @@ function createWindow() {
   win.webContents.on('console-message', (e, level, message, line, sourceId) => {
     console.log(`[renderer] ${message} (${sourceId}:${line})`);
   });
+  win.webContents.on('context-menu', (event, params) => {
+    if (!win || event.defaultPrevented) return;
+    const word = params.misspelledWord || '';
+    const suggestions = Array.isArray(params.dictionarySuggestions) ? params.dictionarySuggestions.slice(0, 6) : [];
+    if (!word && !suggestions.length) return;
+    win.webContents.send('spell:context', { misspelledWord: word, suggestions, x: params.x, y: params.y });
+  });
 
   let boundsTimer = null;
   const saveBounds = () => {
@@ -1082,6 +1089,15 @@ ipcMain.handle('clipboard:write', (e, text) => {
   clipboard.writeText(text);
   return clipboard.readText() === text;
 });
+ipcMain.handle('clipboard:read', () => {
+  try { return clipboard.readText(); } catch { return ''; }
+});
+ipcMain.handle('spell:add-word', (e, word) => {
+  if (win && typeof word === 'string' && word) {
+    try { win.webContents.session.addWordToSpellCheckerDictionary(word); } catch {}
+  }
+  return true;
+});
 async function copyHtmlAssets(target) {
   if (!currentFile) return;
   const source = path.join(path.dirname(currentFile), 'assets');
@@ -1412,15 +1428,17 @@ ipcMain.on('render:done', async (e, info) => {
           await win.webContents.executeJavaScript(
             `(() => { const img = document.querySelector('#content img');
                const r = img.getBoundingClientRect();
-               img.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.x + 40, clientY: r.y + 40 })); })()`
+               img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 20 }));
+               const b = [...document.querySelectorAll('.context-menu button')].find((x) => x.textContent.includes('编辑图片'));
+               if (b) b.click(); })()`
           );
           await new Promise((r) => setTimeout(r, 500));
         }
         if (overlayShot && currentFile) {
           await win.webContents.executeJavaScript(
-            `(() => { const c = document.querySelector('#content .code-block');
+            `(() => { const c = document.querySelector('#content .katex-display') || document.querySelector('#content .code-block');
                const r = c.getBoundingClientRect();
-               c.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.x + 60, clientY: r.y + 60 })); })()`
+               c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: r.x + 60, clientY: r.y + 20 })); })()`
           );
           await new Promise((r) => setTimeout(r, 500));
         }
@@ -2513,7 +2531,10 @@ ipcMain.on('render:done', async (e, info) => {
             await ej(`window.api.setConfig({ imageUploadCommand: 'mock-upload {file}' })`);
             await open(imageDoc);
             await check('imageUpload', async () => {
-              await ej(`document.querySelector('#content img').click()`);
+              await ej(`(() => { const img = document.querySelector('#content img'); const r = img.getBoundingClientRect();
+                img.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 10, clientY: r.y + 10 }));
+                const b = [...document.querySelectorAll('.context-menu button')].find((x) => x.textContent.includes('编辑图片'));
+                if (b) b.click(); return !!b; })()`);
               await wait(500);
               const btn = await ej(`!!document.querySelector('.link-modal:not([hidden]) .upload-image-btn')`);
               if (!btn) return false;
@@ -2656,7 +2677,11 @@ ipcMain.on('render:done', async (e, info) => {
           await new Promise((r) => setTimeout(r, 200));
           await win.webContents.executeJavaScript(
             `(() => { const a = document.querySelector('#content a[href^="http"]');
-               a.dispatchEvent(new MouseEvent('click', { bubbles: true })); return !!a; })()`
+               const r = a.getBoundingClientRect();
+               a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 10, clientY: r.y + 10 }));
+               const b = [...document.querySelectorAll('.context-menu button')].find((x) => x.textContent.includes('编辑链接'));
+               if (b) b.click();
+               return !!a && !!b; })()`
           );
           await new Promise((r) => setTimeout(r, 300));
           const hasModal = await win.webContents.executeJavaScript(`!!document.querySelector('.link-modal:not([hidden]) .link-card')`);
@@ -2695,7 +2720,10 @@ ipcMain.on('render:done', async (e, info) => {
         if (linkShot && currentFile) {
           await win.webContents.executeJavaScript(
             `(() => { const a = document.querySelector('#content a[href^="http"]');
-               a.dispatchEvent(new MouseEvent('click', { bubbles: true })); })()`
+               const r = a.getBoundingClientRect();
+               a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.x + 10, clientY: r.y + 10 }));
+               const b = [...document.querySelectorAll('.context-menu button')].find((x) => x.textContent.includes('编辑链接'));
+               if (b) b.click(); })()`
           );
           await new Promise((r) => setTimeout(r, 400));
         }

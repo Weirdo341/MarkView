@@ -40,6 +40,7 @@ const LISTEN_CHANNELS = new Set([
   'customCss:reload',
   'find:result',
   'recent:cleared',
+  'spell:context',
 ]);
 
 contextBridge.exposeInMainWorld('api', {
@@ -64,6 +65,8 @@ contextBridge.exposeInMainWorld('api', {
   pandocStatus: () => ipcRenderer.invoke('pandoc:status'),
   exportPandoc: (format) => ipcRenderer.invoke('pandoc:export', format),
   copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
+  readClipboard: () => ipcRenderer.invoke('clipboard:read'),
+  addToDictionary: (word) => ipcRenderer.invoke('spell:add-word', word),
   pickImage: () => ipcRenderer.invoke('dialog:image'),
   savePaste: (payload) => ipcRenderer.invoke('image:savePaste', payload),
   uploadImage: (file) => ipcRenderer.invoke('image:upload', file),

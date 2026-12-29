@@ -1,7 +1,7 @@
 {
   "name": "markview",
   "productName": "MarkView",
-  "version": "2.3.1-20261215",
+  "version": "2.4.0-20261228",
   "description": "简洁的本地 Markdown 阅读与编辑工具",
   "main": "src/main.js",
   "private": true,

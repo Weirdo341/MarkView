@@ -329,13 +329,15 @@ md.core.ruler.push('table_cfg_attach', (state) => {
   const toks = state.tokens;
   for (let i = 0; i < toks.length; i++) {
     if (toks[i].type !== 'table_config') continue;
-    for (let j = i - 1; j >= 0; j--) {
-      if (toks[j].type === 'table_open') {
-        toks[j].meta = Object.assign({}, toks[j].meta, { cfg: toks[i].meta });
-        break;
-      }
-      if (toks[j].nesting === 1) break;
+    let close = i - 1;
+    while (close >= 0 && toks[close].type !== 'table_close') {
+      if (toks[close].level === 0) { close = -1; break; }
+      close--;
     }
+    if (close < 0) continue;
+    let open = close - 1;
+    while (open >= 0 && toks[open].type !== 'table_open') open--;
+    if (open >= 0) toks[open].meta = Object.assign({}, toks[open].meta, { cfg: toks[i].meta });
   }
 });
 
@@ -679,6 +681,7 @@ async function renderMermaidBlocks() {
     const source = pre.textContent.trim();
     const box = document.createElement('div');
     box.className = 'mermaid-block';
+    box.dataset.src = '```mermaid\n' + source + '\n```';
     pre.replaceWith(box);
     const item = { source, box };
     state.mermaidBlocks.push(item);
@@ -739,7 +742,6 @@ function fillInlineToc() {
       const a = document.createElement('a');
       a.href = '#' + h.id;
       a.textContent = h.text;
-      a.addEventListener('click', (e) => { e.preventDefault(); scrollToHeading(h.id); });
       li.append(a);
       ul.append(li);
     }
@@ -1751,10 +1753,15 @@ function lbApply() {
   img.style.transform = `translate(${lbX}px, ${lbY}px) scale(${lbScale})`;
   $('#lb-zoom-label').textContent = Math.round(lbScale * 100) + '%';
 }
+let lbOpenedAt = 0;
+let lbDragEndAt = 0;
 function openLightbox(src) {
-  $('#lightbox-img').src = src;
+  const img = $('#lightbox-img');
+  img.src = src;
+  img.draggable = false;
   lbScale = 1; lbX = 0; lbY = 0;
   lbApply();
+  lbOpenedAt = Date.now();
   lightbox.hidden = false;
 }
 function closeLightbox() {
@@ -1773,15 +1780,25 @@ function bindLightbox() {
   let panning = null;
   lightbox.addEventListener('mousedown', (e) => {
     if (e.target.closest('#lightbox-bar')) return;
-    panning = { x: e.clientX - lbX, y: e.clientY - lbY };
+    e.preventDefault();
+    panning = { x: e.clientX - lbX, y: e.clientY - lbY, startX: e.clientX, startY: e.clientY, moved: false };
   });
   window.addEventListener('mousemove', (e) => {
     if (!panning) return;
+    if (Math.abs(e.clientX - panning.startX) + Math.abs(e.clientY - panning.startY) > 3) panning.moved = true;
     lbX = e.clientX - panning.x;
     lbY = e.clientY - panning.y;
     lbApply();
   });
-  window.addEventListener('mouseup', () => { panning = null; });
+  window.addEventListener('mouseup', () => {
+    if (panning && panning.moved) lbDragEndAt = Date.now();
+    panning = null;
+  });
+  lightbox.addEventListener('click', () => {
+    if (Date.now() - lbOpenedAt < 500) return;
+    if (Date.now() - lbDragEndAt < 250) return;
+    closeLightbox();
+  });
 }
 
 /* ---------- 粘贴图片 / 纯文本 ---------- */
@@ -2023,7 +2040,7 @@ function openTableDialog(wrap) {
   const apply = document.createElement('button');
   apply.textContent = '应用';
   apply.className = 'primary';
-  apply.addEventListener('click', () => {
+  apply.addEventListener('click', async () => {
     const next = {
       cols: colInputs.map(({ w, al }) => ({
         w: w.value ? Math.max(40, Number(w.value)) : undefined,
@@ -2032,8 +2049,9 @@ function openTableDialog(wrap) {
       rows: rowInputs.map((h) => ({ h: h.value ? Math.max(24, Number(h.value)) : undefined })),
     };
     wrap.dataset.cfg = JSON.stringify(next);
-    commitBlockOf(wrap);
+    await commitLive();
     closeLinkModal();
+    renderMarkdown(state.raw, { preserve: true });
   });
   cancel.addEventListener('click', closeLinkModal);
   btns.append(cancel, apply);
@@ -2049,6 +2067,307 @@ function openTableDialog(wrap) {
   syncInert();
   (colInputs[0] ? colInputs[0].w : cancel).focus();
 }
+let contextMenu = null;
+let contextSubmenu = null;
+let contextMenuSeq = 0;
+let lastSpellContext = null;
+let spellWaiters = [];
+function closeContextSubmenu() {
+  if (contextSubmenu) { contextSubmenu.remove(); contextSubmenu = null; }
+}
+function closeContextMenu() {
+  closeContextSubmenu();
+  if (contextMenu) { contextMenu.remove(); contextMenu = null; }
+}
+function requestSpellContext(t0) {
+  if (lastSpellContext && lastSpellContext.at >= t0) return Promise.resolve(lastSpellContext);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ctx) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const i = spellWaiters.indexOf(finish);
+      if (i >= 0) spellWaiters.splice(i, 1);
+      resolve(ctx || null);
+    };
+    const timer = setTimeout(() => finish(null), 140);
+    spellWaiters.push(finish);
+  });
+}
+function openContextSubmenu(btn, items) {
+  closeContextSubmenu();
+  const sub = buildContextMenu(items, true);
+  sub.classList.add('context-submenu');
+  document.body.append(sub);
+  const br = btn.getBoundingClientRect();
+  const sw = sub.offsetWidth;
+  const sh = sub.offsetHeight;
+  let left = br.right + 2;
+  if (left + sw > window.innerWidth - 8) left = Math.max(8, br.left - sw - 2);
+  const top = Math.max(8, Math.min(br.top - 4, window.innerHeight - sh - 8));
+  sub.style.left = Math.round(left) + 'px';
+  sub.style.top = Math.round(top) + 'px';
+  contextSubmenu = sub;
+}
+function buildContextMenu(items, isSubmenu = false) {
+  const menu = document.createElement('div');
+  menu.className = 'context-menu';
+  menu.addEventListener('mousedown', (e) => e.preventDefault());
+  for (const item of items) {
+    if (!item) {
+      const sep = document.createElement('div');
+      sep.className = 'sep';
+      menu.append(sep);
+      continue;
+    }
+    const b = document.createElement('button');
+    b.textContent = item.label;
+    if (item.disabled) b.disabled = true;
+    if (item.title) b.title = item.title;
+    if (item.hint) b.dataset.hint = item.hint;
+    if (item.submenu) {
+      b.classList.add('has-sub');
+      b.addEventListener('mouseenter', () => openContextSubmenu(b, item.submenu));
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openContextSubmenu(b, item.submenu); });
+    } else {
+      if (!isSubmenu) b.addEventListener('mouseenter', () => { if (contextSubmenu) closeContextSubmenu(); });
+      b.addEventListener('click', () => {
+        if (b.disabled) return;
+        closeContextMenu();
+        try { const r = item.run && item.run(); if (r && r.catch) r.catch(() => {}); } catch {}
+      });
+    }
+    menu.append(b);
+  }
+  return menu;
+}
+function openContextMenu(x, y, items, seq = ++contextMenuSeq) {
+  closeContextMenu();
+  closeTableMenu();
+  hideFloatBar();
+  const menu = buildContextMenu(items);
+  menu.dataset.seq = String(seq);
+  document.body.append(menu);
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + 'px';
+  contextMenu = menu;
+}
+function hasContentSelection() {
+  const sel = document.getSelection();
+  return !!(sel && sel.rangeCount && !sel.isCollapsed && contentEl.contains(sel.anchorNode) && contentEl.contains(sel.focusNode));
+}
+async function copyToClipboard(text) {
+  try {
+    const ok = await api.copyText(text);
+    if (!ok) toast('复制失败');
+    return ok;
+  } catch { toast('复制失败'); return false; }
+}
+async function contextCopy() {
+  if (!hasContentSelection()) return;
+  await copyToClipboard(document.getSelection().toString());
+}
+async function contextCut() {
+  if (!hasContentSelection()) return;
+  const sel = document.getSelection();
+  const ok = await copyToClipboard(sel.toString());
+  if (!ok) return;
+  sel.deleteFromDocument();
+  commitLive();
+}
+async function contextPaste() {
+  const text = await api.readClipboard();
+  if (!text) return;
+  if (!hasContentSelection() && !(document.getSelection()?.rangeCount && contentEl.contains(document.getSelection().anchorNode))) {
+    const p = contentEl.querySelector('p[data-blk]');
+    if (p) placeCaret(p, true);
+  }
+  contentEl.focus();
+  if (!document.execCommand('insertText', false, text)) {
+    const sel = document.getSelection();
+    if (sel && sel.rangeCount) {
+      const r = sel.getRangeAt(0);
+      r.deleteContents();
+      const node = document.createTextNode(text);
+      r.insertNode(node);
+      r.setStartAfter(node);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      notifyContentInput('insertText', text);
+    }
+  }
+}
+function contextSelectAll() {
+  contentEl.focus();
+  const sel = document.getSelection();
+  const r = document.createRange();
+  r.selectNodeContents(contentEl);
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+function replaceMisspelledWord(word, replacement) {
+  if (!word) return;
+  contentEl.focus();
+  const sel = document.getSelection();
+  if (!sel || !sel.rangeCount) return;
+  const r = sel.getRangeAt(0);
+  const node = r.startContainer;
+  if (node.nodeType !== 3 || !contentEl.contains(node)) return;
+  const text = node.textContent || '';
+  let start = -1;
+  for (let i = text.indexOf(word); i !== -1; i = text.indexOf(word, i + 1)) {
+    if (i <= r.startOffset && r.startOffset <= i + word.length) { start = i; break; }
+  }
+  if (start < 0) start = text.indexOf(word);
+  if (start < 0) return;
+  const rr = document.createRange();
+  rr.setStart(node, start);
+  rr.setEnd(node, start + word.length);
+  rr.deleteContents();
+  const tn = document.createTextNode(replacement);
+  rr.insertNode(tn);
+  const after = document.createRange();
+  after.setStartAfter(tn);
+  after.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(after);
+  notifyContentInput('insertText', replacement);
+}
+function replaceMisspelledInEditor(word, replacement) {
+  if (!word) return;
+  const v = editor.value;
+  const pos = editor.selectionStart;
+  let at = -1;
+  for (let i = v.indexOf(word); i !== -1; i = v.indexOf(word, i + 1)) {
+    if (i <= pos && pos <= i + word.length) { at = i; break; }
+  }
+  if (at < 0) at = v.indexOf(word);
+  if (at < 0) return;
+  editor.focus();
+  editor.setRangeText(replacement, at, at + word.length, 'end');
+  onEditorInput();
+}
+function spellItemsFor(ctx, replaceWord) {
+  const items = [];
+  if (ctx.suggestions && ctx.suggestions.length) {
+    for (const s of ctx.suggestions) items.push({ label: s, run: () => replaceWord(ctx.misspelledWord, s) });
+  } else {
+    items.push({ label: t('ctxNoSuggestions'), disabled: true });
+  }
+  items.push({ label: t('ctxAddToDictionary'), run: () => api.addToDictionary(ctx.misspelledWord) });
+  items.push(null);
+  return items;
+}
+function insertSubmenuItems() {
+  return [
+    { label: t('ctxHeading1'), run: () => insertSnippet('h1') },
+    { label: t('ctxHeading2'), run: () => insertSnippet('h2') },
+    { label: t('ctxHeading3'), run: () => insertSnippet('h3') },
+    null,
+    { label: t('ctxBulletList'), run: () => insertSnippet('ul') },
+    { label: t('ctxNumberedList'), run: () => insertSnippet('ol') },
+    { label: t('ctxTaskList'), run: () => insertSnippet('task') },
+    { label: t('ctxQuote'), run: () => insertSnippet('quote') },
+    null,
+    { label: t('ctxCodeBlock'), run: () => insertSnippet('codeblock') },
+    { label: t('ctxTable'), run: () => insertSnippet('table') },
+    { label: t('ctxHr'), run: () => insertSnippet('hr') },
+    { label: t('ctxMathBlock'), run: () => insertSnippet('math') },
+    null,
+    { label: t('ctxFlowchart'), run: () => insertSnippet('mflow') },
+    { label: t('ctxSequence'), run: () => insertSnippet('mseq') },
+    { label: t('ctxPie'), run: () => insertSnippet('mpie') },
+  ];
+}
+function bindContextMenu() {
+  contentEl.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.table-wrap td, .table-wrap th')) return;
+    if (e.defaultPrevented || state.edit) return;
+    if (e.target.closest('input.task-list-item-checkbox, .copy-btn, .blk-drag, .blk-delete, .table-cfg-btn, .img-resize-handle, .block-overlay, .hr-bar')) return;
+    // 不调用 preventDefault：让主进程 context-menu 事件拿到拼写建议，再异步补全菜单
+    const selectedBefore = hasContentSelection();
+    if (!selectedBefore) {
+      const cr = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+      if (cr && contentEl.contains(cr.startContainer)) {
+        const sel = document.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(cr);
+        contentEl.focus();
+      }
+    }
+    const selected = hasContentSelection();
+    const a = e.target.closest('a');
+    const img = e.target.closest('img');
+    const items = [];
+    if (a) {
+      const href = a.getAttribute('href') || '';
+      items.push({ label: t('ctxOpenLink'), run: () => handleLink(a, { preventDefault() {} }) });
+      if (!href.startsWith('#')) {
+        items.push({ label: t('editLink'), run: () => openLinkDialog(a) });
+        items.push({ label: t('copyLinkAddress'), run: () => copyToClipboard(href) });
+        items.push({ label: t('ctxRemoveLink'), run: () => { a.replaceWith(...a.childNodes); commitLive(); } });
+      } else {
+        items.push({ label: t('copyLinkAddress'), run: () => copyToClipboard(href) });
+      }
+      items.push(null);
+    }
+    if (img) {
+      items.push({ label: t('zoomImage'), run: () => openLightbox(img.src) });
+      items.push({ label: t('ctxEditImage'), run: () => {
+        const blk = img.closest('[data-blk]');
+        if (!blk) return;
+        const idx = Number(blk.dataset.blk);
+        const fresh = state.blocks[idx] && state.blocks[idx].el;
+        if (!fresh) return;
+        const all = [...blk.querySelectorAll('img')];
+        const imgs = fresh.querySelectorAll('img');
+        const at = all.indexOf(img);
+        openImageDialog(imgs[at] || imgs[0], fresh, idx);
+      } });
+      items.push({ label: t('copyImageAddress'), run: () => copyToClipboard(img.dataset.origSrc || img.getAttribute('src') || '') });
+      items.push({ label: t('ctxRemoveImage'), run: () => {
+        const wrap = img.closest('.img-resize-wrap');
+        (wrap || img).remove();
+        commitLive();
+      } });
+      items.push(null);
+    }
+    items.push({ label: t('cut'), hint: 'Ctrl+X', disabled: !selected, run: contextCut });
+    items.push({ label: t('copy'), hint: 'Ctrl+C', disabled: !selected, run: contextCopy });
+    items.push({ label: t('paste'), hint: 'Ctrl+V', run: contextPaste });
+    items.push({ label: t('selectAll'), hint: 'Ctrl+A', run: contextSelectAll });
+    if (!a && !img) {
+      items.push(null);
+      items.push({ label: t('contextBold'), hint: 'Ctrl+B', run: () => insertSnippet('bold') });
+      items.push({ label: t('contextItalic'), hint: 'Ctrl+I', run: () => insertSnippet('italic') });
+      items.push({ label: t('contextStrike'), run: () => insertSnippet('strike') });
+      items.push({ label: t('contextCode'), run: () => insertSnippet('code') });
+      items.push({ label: t('contextLink'), hint: 'Ctrl+K', run: () => insertSnippet('link') });
+      items.push(null);
+      items.push({ label: t('ctxInsert'), submenu: insertSubmenuItems() });
+    }
+    const t0 = Date.now();
+    const seq = ++contextMenuSeq;
+    const x = e.clientX;
+    const y = e.clientY;
+    openContextMenu(x, y, items, seq);
+    requestSpellContext(t0).then((sp) => {
+      if (!sp || !sp.misspelledWord) return;
+      if (!contextMenu || contextMenu.dataset.seq !== String(seq)) return;
+      openContextMenu(x, y, [...spellItemsFor(sp, replaceMisspelledWord), ...items], seq);
+    });
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (contextMenu && !e.target.closest('.context-menu')) closeContextMenu();
+  });
+  scrollEl.addEventListener('scroll', closeContextMenu, { passive: true });
+  window.addEventListener('resize', closeContextMenu);
+}
+
 function bindTableTools() {
   contentEl.addEventListener('contextmenu', (e) => {
     if (state.edit) return;
@@ -2252,7 +2571,10 @@ function tagBlocks() {
     });
   });
   contentEl.querySelectorAll('.task-list-item-checkbox').forEach((i) => { i.disabled = false; });
-  contentEl.querySelectorAll('a').forEach((x) => { x.title = '点击编辑链接'; });
+  contentEl.querySelectorAll('a').forEach((x) => {
+    const href = x.getAttribute('href') || '';
+    x.title = href || '';
+  });
   setReadEditable();
 }
 
@@ -2410,7 +2732,8 @@ function blockSer(el, blk) {
     const table = el.querySelector('table');
     return table ? [rawHtmlOut(table)] : [];
   }
-  const srcLines = state.raw.split('\n').slice(blk.start, blk.end);
+  let srcLines = blk && typeof blk.start === 'number' ? state.raw.split('\n').slice(blk.start, blk.end) : [];
+  if (!srcLines.length && el.dataset.src) srcLines = el.dataset.src.split('\n');
   const tag = el.tagName;
   if (el.classList.contains('toc-inline')) return [el.dataset.tocSrc || '[toc]'];
   if (el.classList.contains('yaml-frontmatter')) {
@@ -2428,7 +2751,12 @@ function blockSer(el, blk) {
   if (tag === 'HR') return [];
   if (el.classList.contains('code-block') || el.classList.contains('mermaid-block') || el.querySelector('.katex-display')) {
     const ta = el.querySelector('textarea.block-overlay');
-    const inner = ta ? ta.value : srcLines.slice(1, -1).join('\n');
+    let inner;
+    if (ta) inner = ta.value;
+    else if (el.classList.contains('code-block')) {
+      const codeEl = el.querySelector('pre code');
+      inner = codeEl ? codeEl.textContent.replace(/\n$/, '') : srcLines.slice(1, -1).join('\n');
+    } else inner = srcLines.slice(1, -1).join('\n');
     if (el.querySelector('.katex-display')) return ['$$', ...inner.split('\n'), '$$'];
     return [srcLines[0], ...inner.split('\n'), srcLines[srcLines.length - 1]];
   }
@@ -2457,6 +2785,26 @@ function serializeBlockEl(el) {
   return blockSer(el, blk).join('\n');
 }
 
+function isEditorChromeNode(n) {
+  const el = n && (n.nodeType === 1 ? n : n.parentElement);
+  return !!(el && el.closest && el.closest('button, .code-head, .hr-bar, textarea.block-overlay, .img-resize-handle'));
+}
+function editableTextWalker(root) {
+  return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(n) { return isEditorChromeNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; },
+  });
+}
+function editableTextOffset(blockEl, node, nodeOffset) {
+  if (!node || node.nodeType !== 3) return null;
+  let total = 0;
+  const w = editableTextWalker(blockEl);
+  let n;
+  while ((n = w.nextNode())) {
+    if (n === node) return total + Math.min(nodeOffset, n.textContent.length);
+    total += n.textContent.length;
+  }
+  return null;
+}
 function caretSnapshot() {
   const sel = document.getSelection();
   if (!sel.rangeCount || !contentEl.contains(sel.anchorNode)) return null;
@@ -2464,6 +2812,8 @@ function caretSnapshot() {
   const blockEl = anchorEl && anchorEl.closest('[data-blk]');
   if (!blockEl) return null;
   const idx = [...contentEl.children].indexOf(blockEl);
+  const textOffset = editableTextOffset(blockEl, sel.anchorNode, sel.anchorOffset);
+  if (textOffset !== null) return { idx, offset: textOffset };
   const r = document.createRange();
   r.selectNodeContents(blockEl);
   r.setEnd(sel.anchorNode, sel.anchorOffset);
@@ -2474,7 +2824,7 @@ function caretRestore(snap) {
   if (!snap) return;
   const blockEl = contentEl.children[snap.idx];
   if (!blockEl) return;
-  const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
+  const walker = editableTextWalker(blockEl);
   let remaining = snap.offset;
   let node;
   let target = null;
@@ -2501,10 +2851,13 @@ function snapshotRange(range) {
   const blockEl = startEl && startEl.closest('[data-blk]');
   if (!blockEl || !contentEl.contains(blockEl) || !blockEl.contains(range.endContainer)) return null;
   const idx = [...contentEl.children].indexOf(blockEl);
-  const pre = document.createRange();
-  pre.selectNodeContents(blockEl);
-  pre.setEnd(range.startContainer, range.startOffset);
-  const start = pre.toString().length;
+  let start = editableTextOffset(blockEl, range.startContainer, range.startOffset);
+  if (start === null) {
+    const pre = document.createRange();
+    pre.selectNodeContents(blockEl);
+    pre.setEnd(range.startContainer, range.startOffset);
+    start = pre.toString().length;
+  }
   const text = range.toString();
   return { idx, start, end: start + text.length, text };
 }
@@ -2513,7 +2866,7 @@ function restoreRange(snap) {
   if (!snap) return null;
   const blockEl = contentEl.children[snap.idx];
   if (!blockEl) return null;
-  const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
+  const walker = editableTextWalker(blockEl);
   let pos = 0;
   let startNode = null;
   let startOff = 0;
@@ -2618,8 +2971,9 @@ function setReadEditable() {
 
 function cleanupEditingDom(ed) {
   ed.el.contentEditable = 'false';
-  ed.el.classList.remove('inline-editing');
+  ed.el.classList.remove('inline-editing', 'overlay-editing');
   ed.el.style.position = '';
+  ed.el.style.overflow = '';
   ed.el.querySelectorAll('.block-overlay, .img-editor, .hr-bar').forEach((n) => n.remove());
 }
 
@@ -2697,25 +3051,52 @@ function cancelEditing() {
   renderMarkdown(state.raw, { preserve: true });
 }
 
+function autoSizeOverlay(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = Math.max(ta.scrollHeight + 2, 28) + 'px';
+}
 function openOverlay(el, index) {
   const blk = state.blocks[index];
   const srcLines = state.raw.split('\n').slice(blk.start, blk.end);
-  el.style.position = 'relative';
+  el.classList.add('overlay-editing');
   const ta = document.createElement('textarea');
   ta.className = 'block-overlay';
   ta.spellcheck = false;
   ta.value = srcLines.slice(1, -1).join('\n');
+  ta.addEventListener('input', () => autoSizeOverlay(ta));
   el.append(ta);
+  autoSizeOverlay(ta);
   ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
   state.editing = { el, index, kind: 'overlay' };
 }
 
+function placePopoverCard(wrap, card, getRect) {
+  const place = () => {
+    const r = getRect();
+    if (!r || (!r.width && !r.height)) return;
+    const cw = card.offsetWidth || 360;
+    const ch = card.offsetHeight || 180;
+    let left = r.left + r.width / 2 - cw / 2;
+    left = Math.max(8, Math.min(window.innerWidth - cw - 8, left));
+    let top = r.bottom + 8;
+    if (top + ch > window.innerHeight - 8) top = r.top - ch - 8;
+    top = Math.max(8, Math.min(window.innerHeight - ch - 8, top));
+    card.style.left = Math.round(left) + 'px';
+    card.style.top = Math.round(top) + 'px';
+  };
+  place();
+  const onResize = () => place();
+  window.addEventListener('resize', onResize);
+  wrap._cleanup = () => window.removeEventListener('resize', onResize);
+}
 function openImageDialog(img, el, index) {
   closeLinkModal();
   const wrap = document.createElement('div');
-  wrap.className = 'link-modal';
+  wrap.className = 'link-modal link-popover';
   const card = document.createElement('div');
   card.className = 'link-card';
+  card.style.width = '420px';
   const title = document.createElement('h3');
   title.textContent = '编辑图片';
   const r1 = document.createElement('label');
@@ -2760,7 +3141,7 @@ function openImageDialog(img, el, index) {
     img.src = api.toFileURL(p);
     validate();
   });
-  zoom.addEventListener('click', () => openLightbox(img.src));
+  zoom.addEventListener('click', () => { closeLinkModal(); openLightbox(img.src); });
   upload.addEventListener('click', async () => {
     const rel = img.dataset.origSrc || ui.value.trim();
     if (!rel || /^(https?:|data:)/i.test(rel)) { err.textContent = t('uploadLocalOnly'); return; }
@@ -2807,11 +3188,17 @@ function openImageDialog(img, el, index) {
   document.body.append(wrap);
   linkModal = wrap;
   syncInert();
+  placePopoverCard(wrap, card, () => {
+    if (!img.isConnected) return null;
+    const r = img.getBoundingClientRect();
+    return r.width || r.height ? r : null;
+  });
   ti.focus();
 }
 
 function openHrBar(el, index) {
   el.style.position = 'relative';
+  el.style.overflow = 'visible';
   const bar = document.createElement('div');
   bar.className = 'hr-bar';
   const del = document.createElement('button');
@@ -2834,7 +3221,13 @@ function onContentClick(e) {
     if (a) handleLink(a, e);
     return;
   }
-  if (e.target.closest('.copy-btn, .blk-drag, .blk-delete, .table-cfg-btn')) return;
+  if (e.target.closest('.copy-btn, .blk-drag, .blk-delete, .table-cfg-btn, .hr-bar, .code-head')) return;
+  if (state.editing && state.editing.el.contains(e.target)) return;
+  if (state.editing) {
+    if (state.editing.kind === 'hr') cancelEditing();
+    else commitEditing();
+    return;
+  }
   if (e.target === contentEl) {
     const last = contentEl.lastElementChild;
     if (last && e.clientY > last.getBoundingClientRect().bottom) {
@@ -2847,37 +3240,41 @@ function onContentClick(e) {
       return;
     }
   }
+  const imgEl = e.target.closest('img');
+  if (imgEl && contentEl.contains(imgEl)) {
+    e.preventDefault();
+    openLightbox(imgEl.src);
+    return;
+  }
   const a0 = e.target.closest('a');
   if (a0) {
+    const href = a0.getAttribute('href') || '';
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) handleLink(a0, e);
-    else openLinkDialog(a0);
+    if (e.ctrlKey || e.metaKey || href.startsWith('#')) { handleLink(a0, e); return; }
+    const sel = document.getSelection();
+    const inside = !!(sel && sel.rangeCount && (a0 === sel.anchorNode || a0.contains(sel.anchorNode)));
+    if (!inside) {
+      let r = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+      if (!r || !(a0 === r.startContainer || a0.contains(r.startContainer))) {
+        r = document.createRange();
+        r.selectNodeContents(a0);
+      }
+      if (sel) { sel.removeAllRanges(); sel.addRange(r); }
+      contentEl.focus();
+    }
     return;
   }
   const cb = e.target.closest('input.task-list-item-checkbox');
-  if (cb) {
-    e.preventDefault();
-    cb.checked = !cb.checked;
-    commitLive();
-    return;
-  }
+  if (cb) return;
   const blkEl = e.target.closest('[data-blk]');
   if (!blkEl) return;
-  const imgOld = e.target.closest('img');
   const isHr = blkEl.tagName === 'HR';
   const isOverlay = blkEl.classList.contains('mermaid-block') || blkEl.classList.contains('yaml-frontmatter') || !!blkEl.querySelector('.katex-display');
-  if (!(imgOld || isHr || isOverlay)) return;
-  if (state.editing) commitEditing();
+  if (!(isHr || isOverlay)) return;
   syncNow();
   const index = Number(blkEl.dataset.blk);
   const fresh = state.blocks[index] && state.blocks[index].el;
   if (!fresh || !fresh.isConnected) return;
-  if (imgOld) {
-    const idx = [...blkEl.querySelectorAll('img')].indexOf(imgOld);
-    const imgs = fresh.querySelectorAll('img');
-    openImageDialog(imgs[idx] || imgs[0], fresh, index);
-    return;
-  }
   if (isHr) { openHrBar(fresh, index); return; }
   openOverlay(fresh, index);
 }
@@ -2885,7 +3282,11 @@ function onContentClick(e) {
 let hoverBlk = null;
 let linkModal = null;
 function closeLinkModal() {
-  if (linkModal) { linkModal.remove(); linkModal = null; }
+  if (linkModal) {
+    if (linkModal._cleanup) linkModal._cleanup();
+    linkModal.remove();
+    linkModal = null;
+  }
   syncInert();
 }
 function commitBlockOf(el) {
@@ -2898,7 +3299,7 @@ function openLinkDialog(a, isNew = false) {
   closeLinkModal();
   hideFloatBar();
   const wrap = document.createElement('div');
-  wrap.className = 'link-modal';
+  wrap.className = 'link-modal link-popover';
   const card = document.createElement('div');
   card.className = 'link-card';
   const title = document.createElement('h3');
@@ -2947,6 +3348,7 @@ function openLinkDialog(a, isNew = false) {
   open.addEventListener('click', () => {
     const url = ui.value.trim();
     if (!validLinkUrl(url)) { validate(); return; }
+    if (url.startsWith('#')) { scrollToHeading(url.slice(1)); closeLinkModal(); return; }
     if (/^https?:/i.test(url)) api.openExternal(url);
     else if (/\.(md|markdown|mdown|mkd|txt)$/i.test(url)) api.openPath(api.resolvePath(state.dir, url));
     else api.openLocal(api.resolvePath(state.dir, url));
@@ -2964,6 +3366,18 @@ function openLinkDialog(a, isNew = false) {
   document.body.append(wrap);
   linkModal = wrap;
   syncInert();
+  placePopoverCard(wrap, card, () => {
+    if (a && a.isConnected && a.getClientRects().length) {
+      const r = a.getBoundingClientRect();
+      if (r.width || r.height) return r;
+    }
+    const sel = document.getSelection();
+    if (sel && sel.rangeCount) {
+      const rr = sel.getRangeAt(0).getBoundingClientRect();
+      if (rr.width || rr.height) return rr;
+    }
+    return null;
+  });
   ti.focus();
   ti.select();
 
@@ -3011,19 +3425,36 @@ function bindBlockHover() {
     host.append(btn);
     if (blkEl.classList.contains('table-wrap')) {
       const tbl = blkEl.querySelector('table');
-      btn.style.right = Math.max(4, blkEl.clientWidth - tbl.offsetWidth - 4) + 'px';
-      drag.style.right = (Math.max(4, blkEl.clientWidth - tbl.offsetWidth - 4) + 88) + 'px';
       const cfgBtn = document.createElement('button');
       cfgBtn.className = 'table-cfg-btn';
       cfgBtn.textContent = '配置';
       cfgBtn.title = '列宽 / 对齐 / 行高';
-      cfgBtn.style.right = (Math.max(4, blkEl.clientWidth - tbl.offsetWidth - 4) + 44) + 'px';
       cfgBtn.addEventListener('mousedown', (ev) => ev.stopPropagation());
       cfgBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         openTableDialog(blkEl);
       });
       blkEl.append(cfgBtn);
+      const tableRight = tbl.offsetLeft + tbl.offsetWidth;
+      const gap = 6;
+      const wDrag = drag.offsetWidth || 24;
+      const wCfg = cfgBtn.offsetWidth || 45;
+      const wDel = btn.offsetWidth || 45;
+      const total = wDrag + wCfg + wDel + gap * 2;
+      if (tableRight + 8 + total <= blkEl.clientWidth - 4) {
+        let x = tableRight + 8;
+        for (const [el, w] of [[drag, wDrag], [cfgBtn, wCfg], [btn, wDel]]) {
+          el.style.left = x + 'px';
+          el.style.right = 'auto';
+          el.style.top = '4px';
+          x += w + gap;
+        }
+      } else {
+        const base = Math.max(4, blkEl.clientWidth - tableRight - 4);
+        btn.style.right = base + 'px';
+        drag.style.right = (base + wDel + gap) + 'px';
+        cfgBtn.style.right = (base + wDel + gap + wDrag + gap) + 'px';
+      }
     }
   });
   contentEl.addEventListener('mouseleave', clearHover);
@@ -3048,6 +3479,8 @@ function onReadBeforeInput(e) {
   if (!sel.rangeCount) return;
   const range = sel.getRangeAt(0);
   if (!contentEl.contains(range.commonAncestorContainer)) return;
+  const preAnc = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  if (preAnc && preAnc.closest('pre, .code-block')) return;
 
   if (e.data === ' ' && range.collapsed) {
     const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
@@ -3166,7 +3599,7 @@ function autoInlineFormat() {
       el = document.createElement('a');
       el.textContent = m[1];
       el.setAttribute('href', m[2]);
-      el.title = '点击编辑链接';
+      el.title = m[2] || '';
     } else if (rule.kind === 'math') {
       const tmp = document.createElement('span');
       tmp.innerHTML = katex.renderToString(m[1], { throwOnError: false, displayMode: false });
@@ -3349,12 +3782,16 @@ function bindContent() {
     if (state.edit || state.editing) return;
     if (e.inputType === 'insertText' && e.data && /[*_`~=\]+$)^]/.test(e.data)) autoInlineFormat();
   });
+  contentEl.addEventListener('change', (e) => {
+    if (e.target && e.target.matches && e.target.matches('input.task-list-item-checkbox')) commitLive();
+  });
   document.addEventListener('selectionchange', trackSelection);
   bindBlockHover();
   bindBlockDrag();
   bindImageResizeTools();
   bindLightbox();
   bindTableTools();
+  bindContextMenu();
   contentEl.addEventListener('dblclick', (e) => {
     const img = e.target.closest('img');
     if (img) openLightbox(img.src);
@@ -3364,6 +3801,35 @@ function bindContent() {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitEditing(); }
       else if (e.key === 'Escape') { e.preventDefault(); cancelEditing(); }
       return;
+    }
+    if (!state.edit) {
+      const sel = getSelection();
+      const anchorNode = sel && sel.rangeCount ? sel.anchorNode : null;
+      const anchorEl = anchorNode && (anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement);
+      if (anchorEl && anchorEl.closest('pre') && contentEl.contains(anchorEl)) {
+        const insertPlain = (text) => {
+          const range = sel.getRangeAt(0);
+          if (!range.collapsed) range.deleteContents();
+          const tn = document.createTextNode(text);
+          range.insertNode(tn);
+          const after = document.createRange();
+          after.setStartAfter(tn);
+          after.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(after);
+          notifyContentInput('insertText', text);
+        };
+        if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          insertPlain('\n');
+          return;
+        }
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          insertPlain('  ');
+          return;
+        }
+      }
     }
     if (!state.edit && readSmartKey(e)) return;
     if (!state.edit && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -3378,17 +3844,20 @@ function bindContent() {
   contentEl.addEventListener('focusout', (e) => {
     if (state.edit) return;
     const rt = e.relatedTarget;
-    if (rt && (contentEl.contains(rt) || rt.closest('.link-modal') || rt.closest('.table-menu') || rt.closest('#lightbox') || rt.closest('.color-panel') || rt.closest('#float-bar'))) return;
-    if (state.editing) { commitEditing(); return; }
+    if (rt && (contentEl.contains(rt) || rt.closest('.link-modal') || rt.closest('.table-menu') || rt.closest('.context-menu') || rt.closest('#lightbox') || rt.closest('.color-panel') || rt.closest('#float-bar'))) return;
+    if (state.editing) {
+      if (state.editing.kind === 'hr') cancelEditing();
+      else commitEditing();
+      return;
+    }
     clearTimeout(liveTimer);
-    state.renderChain.then(() => {
+    Promise.resolve().then(() => state.renderChain).then(() => {
       const next = serializeDoc(contentEl);
       if (next === state.raw) return;
       state.raw = next;
       renderMarkdown(next, { preserve: true });
-    });
+    }).catch(() => {});
   });
-  lightbox.addEventListener('click', closeLightbox);
 }
 
 /* ---------- 拖拽打开 ---------- */
@@ -3573,8 +4042,13 @@ function toggleEdit(on) {
   $('#btn-edit').classList.toggle('active', on);
   $('#btn-edit').setAttribute('aria-pressed', String(on));
   if (on) {
+    const pMax = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+    const ratio = pMax > 0 ? scrollEl.scrollTop / pMax : 0;
     editor.value = state.raw;
-    editor.focus();
+    editor.setSelectionRange(0, 0);
+    editor.focus({ preventScroll: true });
+    editor.scrollTop = ratio * Math.max(0, editor.scrollHeight - editor.clientHeight);
+    scrollEl.scrollTop = ratio * pMax;
   }
   setReadEditable();
   api.editChanged(on);
@@ -3705,6 +4179,40 @@ function bindEditor() {
   });
   editor.addEventListener('scroll', () => {
     if (state.edit) syncScroll(editor, scrollEl);
+  });
+  editor.addEventListener('contextmenu', (e) => {
+    const getSel = () => ({ s: editor.selectionStart, e: editor.selectionEnd });
+    const hasSel = () => editor.selectionEnd > editor.selectionStart;
+    const items = [
+      { label: t('cut'), hint: 'Ctrl+X', disabled: !hasSel(), run: async () => {
+        const { s: a, e: b } = getSel();
+        const ok = await copyToClipboard(editor.value.slice(a, b));
+        if (!ok) return;
+        editor.focus();
+        editor.setRangeText('', a, b, 'end');
+        onEditorInput();
+      } },
+      { label: t('copy'), hint: 'Ctrl+C', disabled: !hasSel(), run: () => { const { s: a, e: b } = getSel(); return copyToClipboard(editor.value.slice(a, b)); } },
+      { label: t('paste'), hint: 'Ctrl+V', run: async () => {
+        const text = await api.readClipboard();
+        if (!text) return;
+        const { s: a, e: b } = getSel();
+        editor.focus();
+        editor.setRangeText(text, a, b, 'end');
+        onEditorInput();
+      } },
+      { label: t('selectAll'), hint: 'Ctrl+A', run: () => { editor.focus(); editor.select(); } },
+    ];
+    const t0 = Date.now();
+    const seq = ++contextMenuSeq;
+    const x = e.clientX;
+    const y = e.clientY;
+    openContextMenu(x, y, items, seq);
+    requestSpellContext(t0).then((sp) => {
+      if (!sp || !sp.misspelledWord) return;
+      if (!contextMenu || contextMenu.dataset.seq !== String(seq)) return;
+      openContextMenu(x, y, [...spellItemsFor(sp, replaceMisspelledInEditor), ...items], seq);
+    });
   });
 }
 
@@ -4314,12 +4822,14 @@ function bindFloatBar() {
 /* ---------- 编辑/预览滚动同步 ---------- */
 
 let syncLock = false;
+let syncUnlockTimer = 0;
 function syncScroll(src, dst) {
   if (syncLock) return;
   syncLock = true;
   const ratio = src.scrollTop / Math.max(1, src.scrollHeight - src.clientHeight);
   dst.scrollTop = ratio * (dst.scrollHeight - dst.clientHeight);
-  requestAnimationFrame(() => { syncLock = false; });
+  clearTimeout(syncUnlockTimer);
+  syncUnlockTimer = setTimeout(() => { syncLock = false; }, 80);
 }
 
 /* ---------- PDF 导出 ---------- */
@@ -4578,6 +5088,7 @@ function bindToolbar() {
 function bindScroll() {
   let ticking = false;
   scrollEl.addEventListener('scroll', () => {
+    closeContextMenu();
     if (state.edit) syncScroll(scrollEl, editor);
     if (ticking) return;
     ticking = true;
@@ -4601,6 +5112,7 @@ function bindKeys() {
       if (!lightbox.hidden) closeLightbox();
       else if (closeTopModal()) return;
       else if (tableMenu) closeTableMenu();
+      else if (contextMenu) closeContextMenu();
       else if (!floatBar.hidden) hideFloatBar();
       else if (searchOpen) closeSearch();
     } else if (e.altKey && e.key === 'ArrowLeft') {
@@ -4683,6 +5195,11 @@ function bindIpc() {
     syncReplaceButtons();
   });
   api.on('recent:cleared', () => renderRecent([]));
+  api.on('spell:context', (ctx) => {
+    lastSpellContext = { ...(ctx || {}), at: Date.now() };
+    const ws = spellWaiters.splice(0);
+    for (const w of ws) w(lastSpellContext);
+  });
 }
 
 /* ---------- 启动 ---------- */
